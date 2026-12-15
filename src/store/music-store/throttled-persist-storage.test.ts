@@ -76,4 +76,23 @@ describe("createThrottledPersistStorage", () => {
     expect(inner.setItem).toHaveBeenCalledTimes(1);
     expect(inner.setItem).toHaveBeenCalledWith("k", value(3));
   });
+
+  it("skips writing when the persisted state reference is unchanged", () => {
+    vi.useFakeTimers();
+    const inner = fakeInner();
+    const storage = createThrottledPersistStorage(inner, 5_000);
+    const sameState = value(42);
+
+    storage.setItem("k", sameState);
+    vi.advanceTimersByTime(5_000);
+    expect(inner.setItem).toHaveBeenCalledTimes(1);
+
+    storage.setItem("k", sameState);
+    vi.advanceTimersByTime(5_000);
+    expect(inner.setItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns undefined safely when inner storage is unavailable", () => {
+    expect(createThrottledPersistStorage(undefined)).toBeUndefined();
+  });
 });

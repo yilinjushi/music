@@ -247,18 +247,29 @@ export function NeteaseDetail({
     if (!id || type !== "playlist" || !authenticated) return;
     let cancelled = false;
     let timer = 0;
+    let pollCount = 0;
     const poll = async () => {
-      if (document.hidden || !canUseNetwork()) return;
+      if (
+        document.hidden ||
+        !canUseNetwork() ||
+        useMusicStore.getState().isFullScreenPlayer
+      ) {
+        return;
+      }
+      pollCount += 1;
       const next = await getPlaylistCacheStatus(id);
       if (cancelled || !next) return;
       setCacheStatus(next);
-      // Nothing left to cache: stop asking every 15s.
-      if (next.ready + next.unavailable.length >= next.total) {
+      // Stop polling once complete or after bounded checks to save battery.
+      if (
+        next.ready + next.unavailable.length >= next.total ||
+        pollCount >= 10
+      ) {
         window.clearInterval(timer);
       }
     };
     void poll();
-    timer = window.setInterval(() => void poll(), 15_000);
+    timer = window.setInterval(() => void poll(), 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

@@ -222,6 +222,100 @@ export function sanitizePersistedMusicState(
   return sanitized as Partial<MusicState>;
 }
 
+const PERSISTED_STATE_KEYS = [
+  "currentIndex",
+  "volume",
+  "duration",
+  "quality",
+  "searchSource",
+  "sourceConfigs",
+  "lastPlaylistCategory",
+  "lastMineTab",
+  "lastFeaturedTab",
+  "bilibiliAutoMatchSuffix",
+  "fullScreenBackgroundMode",
+  "downloadQuality",
+  "downloadDirectory",
+  "sleepTimerDuration",
+  "playbackSpeed",
+  "isRepeat",
+  "isShuffle",
+  "enableAutoMatch",
+  "autoMatchFavorites",
+  "autoMatchPlaylists",
+  "enableProxyFallback",
+  "bilibiliKeepOriginalMeta",
+  "showSourceBadge",
+  "embedCover",
+  "embedLyric",
+  "favorites",
+  "queue",
+  "playlists",
+] as const;
+
+/**
+ * Memoize `partialize` so high-frequency transient updates (such as
+ * `currentAudioTime` every second, `isLoading`, `isPlaying`, `coverUrl`) do
+ * not re-scan every track in `queue`/`favorites`/`playlists` or produce a new
+ * object that schedules unnecessary IndexedDB writes.
+ */
+function createMemoizedPartialize(): (state: MusicState) => Partial<MusicState> {
+  let prevValues: unknown[] | null = null;
+  let prevResult: Partial<MusicState> | null = null;
+
+  let prevFavoritesRef: unknown;
+  let prevSanitizedFavorites: MusicState["favorites"] = [];
+  let prevQueueRef: unknown;
+  let prevSanitizedQueue: MusicState["queue"] = [];
+  let prevPlaylistsRef: unknown;
+  let prevSanitizedPlaylists: MusicState["playlists"] = [];
+
+  return (state: MusicState): Partial<MusicState> => {
+    if (prevValues && prevResult) {
+      let unchanged = true;
+      for (let i = 0; i < PERSISTED_STATE_KEYS.length; i += 1) {
+        if (!Object.is(state[PERSISTED_STATE_KEYS[i]], prevValues[i])) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) return prevResult;
+    }
+
+    const favorites =
+      state.favorites === prevFavoritesRef
+        ? prevSanitizedFavorites
+        : ((prevFavoritesRef = state.favorites),
+          (prevSanitizedFavorites = sanitizeTrackList(state.favorites)));
+    const queue =
+      state.queue === prevQueueRef
+        ? prevSanitizedQueue
+        : ((prevQueueRef = state.queue),
+          (prevSanitizedQueue = sanitizeTrackList(state.queue)));
+    const playlists =
+      state.playlists === prevPlaylistsRef
+        ? prevSanitizedPlaylists
+        : ((prevPlaylistsRef = state.playlists),
+          (prevSanitizedPlaylists = Array.isArray(state.playlists)
+            ? state.playlists.flatMap((value) => {
+                const playlist = sanitizePlaylistForPersistence(value);
+                return playlist ? [playlist] : [];
+              })
+            : []));
+
+    const nextResult: Partial<MusicState> = {
+      ...sanitizePersistedMusicSettings(state),
+      favorites,
+      queue,
+      playlists,
+    };
+
+    prevValues = PERSISTED_STATE_KEYS.map((key) => state[key]);
+    prevResult = nextResult;
+    return nextResult;
+  };
+}
+
 export const MUSIC_STORE_VERSION = 2;
 
 export function createMusicStateStorage(
@@ -238,17 +332,32 @@ const PERSIST_WRITE_DELAY_MS = 5_000;
 /**
  * Coalesce persisted writes. Playback updates the store every second; writing
  * (sanitize + serialize + IndexedDB) on each update keeps the phone busy and
- * warm. Only the latest value is written, at most once per delay. Nothing is
- * written while the page is hidden; pending writes are flushed on hide (once),
- * on return to the foreground, and on unload.
+ * warm. Only the latest value is written, at most once per delay, and identical
+ * state references are skipped completely. Nothing is written while the page is
+ * hidden; pending writes are flushed on hide (once), on return to the
+ * foreground, and on unload.
  */
 export function createThrottledPersistStorage<T>(
   inner: PersistStorage<T>,
+  delayMs?: number
+): PersistStorage<T>;
+export function createThrottledPersistStorage<T>(
+  inner: PersistStorage<T> | undefined,
+  delayMs?: number
+): PersistStorage<T> | undefined;
+export function createThrottledPersistStorage<T>(
+  inner: PersistStorage<T> | undefined,
   delayMs = PERSIST_WRITE_DELAY_MS
-): PersistStorage<T> {
+): PersistStorage<T> | undefined {
+  if (!inner) return undefined;
   let pending: {
     name: string;
     value: Parameters<PersistStorage<T>["setItem"]>[1];
+  } | null = null;
+  let lastCommitted: {
+    name: string;
+    state: T;
+    version: number | undefined;
   } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const isHidden = () =>
@@ -259,7 +368,14 @@ export function createThrottledPersistStorage<T>(
     timer = null;
     const next = pending;
     pending = null;
-    if (next) return inner.setItem(next.name, next.value);
+    if (next) {
+      lastCommitted = {
+        name: next.name,
+        state: next.value.state,
+        version: next.value.version,
+      };
+      return inner.setItem(next.name, next.value);
+    }
   };
 
   if (typeof window !== "undefined") {
@@ -270,6 +386,23 @@ export function createThrottledPersistStorage<T>(
   return {
     getItem: (name) => inner.getItem(name),
     setItem: (name, value) => {
+      if (
+        !pending &&
+        lastCommitted &&
+        lastCommitted.name === name &&
+        Object.is(lastCommitted.state, value.state) &&
+        lastCommitted.version === value.version
+      ) {
+        return;
+      }
+      if (
+        pending &&
+        pending.name === name &&
+        Object.is(pending.value.state, value.state) &&
+        pending.value.version === value.version
+      ) {
+        return;
+      }
       pending = { name, value };
       // Never write in the background; the pending value is saved when the
       // page becomes visible again (or on pagehide).
@@ -278,6 +411,7 @@ export function createThrottledPersistStorage<T>(
     },
     removeItem: (name) => {
       if (pending?.name === name) pending = null;
+      if (lastCommitted?.name === name) lastCommitted = null;
       return inner.removeItem(name);
     },
   };
@@ -297,7 +431,7 @@ export const useMusicStore = create<MusicState>()(
     {
       name: storeKey.MusicStore,
       storage: createThrottledPersistStorage(
-        createJSONStorage(() => createMusicStateStorage(idbStorage))!
+        createJSONStorage(() => createMusicStateStorage(idbStorage))
       ),
       version: MUSIC_STORE_VERSION,
       migrate: (persistedState) => sanitizePersistedMusicState(persistedState),
@@ -329,7 +463,7 @@ export const useMusicStore = create<MusicState>()(
         }
         return state;
       },
-      partialize: (state) => sanitizePersistedMusicState(state),
+      partialize: createMemoizedPartialize(),
     }
   )
 );

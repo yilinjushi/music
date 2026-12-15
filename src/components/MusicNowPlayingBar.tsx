@@ -1,11 +1,11 @@
 "use client";
 
+import { memo, useCallback } from "react";
 import { ListVideo, Pause, Play } from "lucide-react";
 import { useMusicStore } from "@/store/music-store";
 import { useShallow } from "zustand/react/shallow";
 import { PlayerQueueDrawer } from "./PlayerQueueDrawer";
 import { MusicCover } from "./MusicCover";
-import { useCallback } from "react";
 import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
 import type { MusicTrack } from "@/types/music";
@@ -15,14 +15,64 @@ interface MusicNowPlayingBarProps {
   isTab?: boolean;
 }
 
+const RING_RADIUS = 16;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+/**
+ * Isolated progress ring so per-second `currentAudioTime` updates never
+ * re-render the surrounding now-playing bar, cover, or queue drawer, and no
+ * 300ms CSS stroke animation runs every second.
+ */
+const NowPlayingProgressRing = memo(function NowPlayingProgressRing({
+  isTab,
+}: {
+  isTab: boolean;
+}) {
+  const { currentAudioTime, duration } = useMusicStore(
+    useShallow((state) => ({
+      currentAudioTime: state.currentAudioTime,
+      duration: state.duration,
+    }))
+  );
+  const progress = duration > 0 ? (currentAudioTime / duration) * 100 : 0;
+  const strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress / 100);
+
+  return (
+    <svg className="absolute inset-0 h-full w-full" viewBox="0 0 40 40">
+      {/* 背景圆环 */}
+      <circle
+        cx="20"
+        cy="20"
+        r={RING_RADIUS}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={isTab ? "2" : "2.5"}
+        className="text-muted/30"
+      />
+      {/* 进度圆环 - 从上方开始 */}
+      <circle
+        cx="20"
+        cy="20"
+        r={RING_RADIUS}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={isTab ? "2" : "2.5"}
+        strokeLinecap="round"
+        className="text-primary"
+        strokeDasharray={RING_CIRCUMFERENCE}
+        strokeDashoffset={strokeDashoffset}
+        transform="rotate(-90 20 20)"
+      />
+    </svg>
+  );
+});
+
 export function MusicNowPlayingBar({
   onOpenFullScreen,
   isTab = true,
 }: MusicNowPlayingBarProps) {
   const {
     isPlaying,
-    currentAudioTime,
-    duration,
     isShuffle,
     queue,
     currentIndex,
@@ -36,8 +86,6 @@ export function MusicNowPlayingBar({
   } = useMusicStore(
     useShallow((state) => ({
       isPlaying: state.isPlaying,
-      currentAudioTime: state.currentAudioTime,
-      duration: state.duration,
       isShuffle: state.isShuffle,
       queue: state.queue,
       currentIndex: state.currentIndex,
@@ -73,11 +121,6 @@ export function MusicNowPlayingBar({
     },
     [removeFromQueue]
   );
-
-  const progress = duration > 0 ? (currentAudioTime / duration) * 100 : 0;
-  const radius = 16;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference * (1 - progress / 100);
 
   if (!currentTrack) {
     return null; // 使用 null 替代 undefined 更符合 React 规范
@@ -138,33 +181,7 @@ export function MusicNowPlayingBar({
 
         {/* 圆环播放按钮 */}
         <div className="relative h-11 w-11 min-h-11 min-w-11 shrink-0 transition-all duration-300">
-          {/* SVG 圆环进度 (利用 viewBox 自动等比缩放) */}
-          <svg className="absolute inset-0 h-full w-full" viewBox="0 0 40 40">
-            {/* 背景圆环 */}
-            <circle
-              cx="20"
-              cy="20"
-              r={radius}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={isTab ? "2" : "2.5"}
-              className="text-muted/30 transition-all duration-300"
-            />
-            {/* 进度圆环 - 从上方开始 */}
-            <circle
-              cx="20"
-              cy="20"
-              r={radius}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={isTab ? "2" : "2.5"}
-              strokeLinecap="round"
-              className="text-primary transition-[stroke-dashoffset] duration-300"
-              strokeDasharray={circumference}
-              strokeDashoffset={strokeDashoffset}
-              transform="rotate(-90 20 20)"
-            />
-          </svg>
+          <NowPlayingProgressRing isTab={isTab} />
 
           {/* 播放按钮 */}
           <button

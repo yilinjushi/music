@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 
 interface PlayerProgressBarProps {
   className?: string;
+  active?: boolean;
   leftTimeSuffix?: React.ReactNode;
   centerContent?: React.ReactNode;
   onLeftTimeClick?: () => void;
@@ -17,6 +18,7 @@ interface PlayerProgressBarProps {
 
 export function PlayerProgressBar({
   className,
+  active = true,
   leftTimeSuffix,
   centerContent,
   onLeftTimeClick,
@@ -25,7 +27,7 @@ export function PlayerProgressBar({
 }: PlayerProgressBarProps) {
   const { currentTime, duration, seek } = useMusicStore(
     useShallow((state) => ({
-      currentTime: state.currentAudioTime,
+      currentTime: active ? state.currentAudioTime : 0,
       duration: state.duration,
       seek: state.seek,
     }))
@@ -181,10 +183,7 @@ export function PlayerProgressBar({
       >
         <div className="relative w-full h-1.5 group-hover:h-2 transition-all rounded-full bg-white/20">
           <div
-            className={cn(
-              "absolute inset-y-0 left-0 bg-white rounded-full flex items-center justify-end shadow-[0_0_10px_rgba(255,255,255,0.3)]",
-              !isDragging && "transition-all"
-            )}
+            className="absolute inset-y-0 left-0 bg-white rounded-full flex items-center justify-end shadow-[0_0_10px_rgba(255,255,255,0.3)]"
             style={{ width: `${displayProgress}%` }}
           >
             {/* 拖拽/悬停时显示的小圆点指示器 */}

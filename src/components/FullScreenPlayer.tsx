@@ -181,7 +181,9 @@ export function FullScreenPlayer({
   } = usePlayerActions(currentTrack);
 
   const { swatches } = useCoverColors(
-    coverUrl && fullScreenBackgroundMode === "theme" ? coverUrl : null
+    isFullScreen && coverUrl && fullScreenBackgroundMode === "theme"
+      ? coverUrl
+      : null
   );
 
   const hslColor = useMemo(() => {
@@ -389,7 +391,7 @@ export function FullScreenPlayer({
       </div>
 
       <div className="shrink-0 px-8 relative z-10">
-        <PlayerProgressBar className="relative" />
+        <PlayerProgressBar active={isFullScreen} className="relative" />
       </div>
 
       <div className="shrink-0 flex items-center justify-between px-6 py-6 pb-[calc(2rem+var(--safe-area-bottom))] relative z-10">

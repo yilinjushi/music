@@ -40,8 +40,13 @@ export function useMusicCover(
           return;
         }
         const url = await musicApi.getPic(pic_id, source);
-        // Keep a copy on the phone for later playback without network.
-        if (url?.startsWith("http") && pic_id.startsWith("http")) {
+        // Keep a copy on the phone for later playback without network, but
+        // avoid background network/disk writes while the screen is off.
+        if (
+          url?.startsWith("http") &&
+          pic_id.startsWith("http") &&
+          document.visibilityState !== "hidden"
+        ) {
           void storeCover(forceHttps(pic_id));
         }
         if (active) {

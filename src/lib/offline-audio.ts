@@ -10,6 +10,8 @@ import { canUseNetwork } from "@/lib/network-policy";
 const OFFLINE_CACHE = "offline-audio-v1";
 const AUDIO_PATH = "/music-api/cache/audio?key=";
 const MAX_LIVE_BLOB_URLS = 4;
+/** Pause between consecutive background downloads to avoid heating the phone. */
+const SYNC_PACE_DELAY_MS = 1500;
 
 const liveBlobUrls = new Map<string, string>();
 
@@ -32,6 +34,15 @@ async function audioPath(songId: string): Promise<string> {
     byte.toString(16).padStart(2, "0")
   ).join("");
   return `${AUDIO_PATH}${hex}`;
+}
+
+/** Synchronously return an already-warmed blob: URL for this song, if any. */
+export function peekOfflineAudioUrl(
+  track: Pick<MusicTrack, "id" | "source">
+): string | null {
+  const songId = neteaseId(track);
+  if (!songId) return null;
+  return liveBlobUrls.get(songId) ?? null;
 }
 
 /** A blob: URL for the song if it is stored on this phone, else null. */
@@ -134,6 +145,10 @@ export function syncOfflineAudio(
   return activeSync;
 }
 
+function paceDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function runSync(
   songIds: string[],
   onProgress: (progress: OfflineSyncProgress) => void
@@ -160,7 +175,11 @@ async function runSync(
     onProgress({ total: wanted.size, stored, running });
   report(missing.length > 0);
 
-  for (const path of missing) {
+  for (let i = 0; i < missing.length; i += 1) {
+    const path = missing[i];
+    // Pace consecutive downloads so radio + disk writes don't run at 100% duty
+    // cycle while audio is streaming (especially over Bluetooth).
+    if (i > 0) await paceDelay(SYNC_PACE_DELAY_MS);
     // No connection or offline mode: no downloads.
     if (!canUseNetwork()) break;
     // Never download in the background: radio + disk writes heat the phone.
