@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "react-hot-toast";
 import type { MusicSource, MusicTrack } from "@/types/music";
 import { handleAutoMatch, isAutoMatchIdentityCompatible } from "./audio-match";
 import { useMusicStore } from "@/store/music-store";
@@ -154,6 +155,53 @@ describe("handleAutoMatch", () => {
     expect(MusicProviderFactory.getProvider).not.toHaveBeenCalledWith(
       "netease"
     );
+  });
+
+  it("stays silent with no toast popups during automatic background matching", async () => {
+    const sourceTrack = createTrack("silent-old", "netease");
+    const match = createTrack("silent-new", "joox");
+    useMusicStore.setState({
+      queue: [sourceTrack],
+      originalQueue: [sourceTrack],
+      currentIndex: 0,
+    });
+    vi.mocked(MusicProviderFactory.getProvider).mockReturnValue({
+      source: "joox",
+      search: vi.fn().mockResolvedValue({ items: [match], hasMore: false }),
+      getUrl: vi.fn(),
+      getPic: vi.fn(),
+      getLyric: vi.fn(),
+    });
+
+    const matched = await handleAutoMatch(sourceTrack);
+
+    expect(matched).toBe(true);
+    expect(toast.loading).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows toast feedback when the user manually switches source", async () => {
+    const sourceTrack = createTrack("manual-old", "netease");
+    const match = createTrack("manual-new", "joox");
+    useMusicStore.setState({
+      queue: [sourceTrack],
+      originalQueue: [sourceTrack],
+      currentIndex: 0,
+    });
+    vi.mocked(MusicProviderFactory.getProvider).mockReturnValue({
+      source: "joox",
+      search: vi.fn().mockResolvedValue({ items: [match], hasMore: false }),
+      getUrl: vi.fn(),
+      getPic: vi.fn(),
+      getLyric: vi.fn(),
+    });
+
+    const matched = await handleAutoMatch(sourceTrack, "joox");
+
+    expect(matched).toBe(true);
+    expect(toast.loading).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalled();
   });
 
   it("picks Wang Leehom's solo Ai Cuo over the first duet live result", async () => {

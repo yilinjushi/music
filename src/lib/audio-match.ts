@@ -379,9 +379,16 @@ export async function handleAutoMatch(
   // A real signal is always passed down. Playback/UI callers additionally own
   // its controller, while direct callers are still protected by generation.
   const requestSignal = signal ?? new AbortController().signal;
-  const toastId = toast.loading("正在搜索免费音源...", {
-    id: `auto-match-${track.id}-${generation}`,
-  });
+  // Automatic background source matching runs silently to avoid spamming the
+  // user with repeated popups; only explicit manual switches show a toast.
+  const toastId = isManual
+    ? toast.loading("正在切换音源...", {
+        id: `auto-match-${track.id}-${generation}`,
+      })
+    : undefined;
+  const dismissToast = () => {
+    if (toastId !== undefined) toast.dismiss(toastId);
+  };
   const requestStillOwnsState = () =>
     !requestSignal.aborted &&
     latestMatchGenerationByOwner.get(ownerKey) === generation &&
@@ -389,7 +396,7 @@ export async function handleAutoMatch(
 
   try {
     if (!requestStillOwnsState()) {
-      toast.dismiss(toastId);
+      dismissToast();
       return false;
     }
 
@@ -417,7 +424,7 @@ export async function handleAutoMatch(
         );
 
     if (aggregatedSources.length === 0) {
-      toast.dismiss(toastId);
+      dismissToast();
       return false;
     }
     const match = await musicApi.searchBestMatch({
@@ -434,12 +441,19 @@ export async function handleAutoMatch(
     // A provider may settle after abort. Signal + latest generation + every
     // indexed old-identity owner all have to survive the await.
     if (!requestStillOwnsState()) {
-      toast.dismiss(toastId);
+      dismissToast();
       return false;
     }
 
     if (!match) {
-      toast.error("未找到可用音源", { id: toastId });
+      if (toastId !== undefined) {
+        toast.error("未找到可用音源", { id: toastId });
+      } else {
+        logger.info("audio-match", "No matching source found", {
+          trackId: track.id,
+          source: track.source,
+        });
+      }
       return false;
     }
 
@@ -468,31 +482,44 @@ export async function handleAutoMatch(
       finalTrack.url_id,
       currentQuality
     );
-    if (!requestStillOwnsState()) return false;
+    if (!requestStillOwnsState()) {
+      dismissToast();
+      return false;
+    }
     const committed = latestState.compareAndSwapMatchedTrack(
       owners,
       finalTrack,
       nextAutoMatchTried
     );
     if (!committed) {
-      toast.dismiss(toastId);
+      dismissToast();
       return false;
     }
     useUrlCacheStore.getState().delete(newCacheKey);
 
     const sourceLabel = sourceLabels[match.source] || match.source;
-    toast.success(`已切换至: ${sourceLabel}`, { id: toastId });
+    if (toastId !== undefined) {
+      toast.success(`已切换至: ${sourceLabel}`, { id: toastId });
+    } else {
+      logger.info("audio-match", `Auto-matched to ${sourceLabel}`, {
+        trackId: track.id,
+        from: track.source,
+        to: match.source,
+      });
+    }
     return true;
   } catch (error) {
     if (
       requestSignal.aborted ||
       (error instanceof Error && error.name === "AbortError")
     ) {
-      toast.dismiss(toastId);
+      dismissToast();
       return false;
     }
     logger.error("audio-match", "Auto match failed", error);
-    toast.error("自动匹配失败", { id: toastId });
+    if (toastId !== undefined) {
+      toast.error("自动匹配失败", { id: toastId });
+    }
     return false;
   } finally {
     if (latestMatchGenerationByOwner.get(ownerKey) === generation) {
