@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { logger } from "@/lib/logger";
 import { syncMediaSessionPosition } from "@/lib/media-session";
 import { getTrackIdentityKey } from "@/lib/utils/track-identity";
+import { prestartCachedTrackSync } from "@/lib/audio-prestart";
 
 const PAUSE_CONFIRM_DELAY_MS = 200;
 const MAX_AUTO_MATCH_PER_TRACK = 3;
@@ -62,15 +63,14 @@ export function useAudioEventHandlers(
 
     const handlers: Record<string, EventListener> = {
       timeupdate: throttle(() => {
+        // Nobody sees the UI while hidden; bail out immediately to avoid
+        // waking JS/store logic every second during screen-off playback.
+        if (document.visibilityState === "hidden") return;
         if (isSwitchingTrackRef.current) return;
         if (!audio.paused) clearPauseTimer();
 
         const state = getMusicState();
-        // Nobody sees the UI while hidden; skip per-second store updates
-        // (and the re-renders/persistence they trigger) until visible again.
-        if (document.visibilityState !== "hidden") {
-          state.setAudioCurrentTime(audio.currentTime);
-        }
+        state.setAudioCurrentTime(audio.currentTime);
         if (!audio.paused && !state.isPlaying) state.setIsPlaying(true);
         // Lock-screen position is synced on play/pause/seek/duration changes;
         // the OS extrapolates in between, so no per-second update is needed.
@@ -146,9 +146,21 @@ export function useAudioEventHandlers(
           audio.currentTime = 0;
           audio.play().catch(() => state.setIsPlaying(false));
         } else if (state.queue.length) {
-          state.setCurrentIndexAndPlay(
-            (state.currentIndex + 1) % state.queue.length
-          );
+          const nextIndex = (state.currentIndex + 1) % state.queue.length;
+          // Synchronously start the preloaded next track inside `ended` so
+          // mobile browsers keep the background audio session alive with the
+          // screen off instead of suspending during React's async effect turn.
+          if (
+            prestartCachedTrackSync(
+              audio,
+              state.queue[nextIndex],
+              state.quality,
+              state.playbackSpeed
+            )
+          ) {
+            isSwitchingTrackRef.current = true;
+          }
+          state.setCurrentIndexAndPlay(nextIndex);
         }
       },
 

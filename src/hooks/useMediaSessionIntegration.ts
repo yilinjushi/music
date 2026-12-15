@@ -3,6 +3,7 @@ import { useMusicStore } from "@/store/music-store";
 import { forceHttps } from "@shared/utils/url";
 import { getBrowserMediaSession } from "@/lib/media-session";
 import { logger } from "@/lib/logger";
+import { prestartCachedTrackSync } from "@/lib/audio-prestart";
 
 export function sanitizeMediaSessionArtworkUrl(
   rawUrl: string | null | undefined
@@ -149,21 +150,44 @@ export function useMediaSessionIntegration(
       [
         "previoustrack",
         () => {
-          const { queue, currentIndex, setCurrentIndexAndPlay } =
-            useMusicStore.getState();
+          const {
+            queue,
+            currentIndex,
+            quality,
+            playbackSpeed,
+            setCurrentIndexAndPlay,
+          } = useMusicStore.getState();
           if (queue.length === 0) return;
-          setCurrentIndexAndPlay(
-            currentIndex <= 0 ? queue.length - 1 : currentIndex - 1
+          const prevIndex =
+            currentIndex <= 0 ? queue.length - 1 : currentIndex - 1;
+          prestartCachedTrackSync(
+            audioRef.current,
+            queue[prevIndex],
+            quality,
+            playbackSpeed
           );
+          setCurrentIndexAndPlay(prevIndex);
         },
       ],
       [
         "nexttrack",
         () => {
-          const { queue, currentIndex, setCurrentIndexAndPlay } =
-            useMusicStore.getState();
+          const {
+            queue,
+            currentIndex,
+            quality,
+            playbackSpeed,
+            setCurrentIndexAndPlay,
+          } = useMusicStore.getState();
           if (queue.length === 0) return;
-          setCurrentIndexAndPlay((currentIndex + 1) % queue.length);
+          const nextIndex = (currentIndex + 1) % queue.length;
+          prestartCachedTrackSync(
+            audioRef.current,
+            queue[nextIndex],
+            quality,
+            playbackSpeed
+          );
+          setCurrentIndexAndPlay(nextIndex);
         },
       ],
       [

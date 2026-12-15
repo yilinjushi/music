@@ -3,16 +3,22 @@ import { useMusicStore } from "@/store/music-store";
 import { logger } from "@/lib/logger";
 import { buildUrlCacheKey } from "@/store/url-cache-store";
 import { isSameTrackIdentity } from "@/lib/utils/track-identity";
+import { resolveTrackUrl } from "@/lib/audio-resolver";
+import { canUseNetwork } from "@/lib/network-policy";
 
-/** 预加载触发阈值：剩余秒数 */
-const PRELOAD_THRESHOLD_SECONDS = 10;
+/** 预加载触发阈值：剩余秒数（兜底重试用） */
+const PRELOAD_THRESHOLD_SECONDS = 20;
 
 /** 预加载节流间隔（毫秒） */
 const PRELOAD_THROTTLE_MS = 1000;
 
+/** 开播后提前预加载下一首的延迟（毫秒），确保息屏前下一首 URL 已就绪 */
+const EARLY_PRELOAD_DELAY_MS = 2000;
+
 /**
  * 音频预加载 hook
- * 监听 timeupdate 事件，在当前歌曲快结束时解析下一首的 URL 到会话内存缓存
+ * 1. 当前歌曲开播后短暂延迟即预解析下一首 URL（息屏前就绪，避免锁屏后无法切歌）
+ * 2. 监听 timeupdate 作为兜底（仅在尚未预加载成功且临近结束时触发，成功后直接短路）
  */
 export function useAudioPreloader(
   audioRef: React.RefObject<HTMLAudioElement | null>
@@ -21,39 +27,41 @@ export function useAudioPreloader(
   const lastCheckTimeRef = useRef(0);
   const preloadedKeyRef = useRef<string | null>(null);
   const preloadControllerRef = useRef<AbortController | null>(null);
+  const earlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const handleTimeUpdate = () => {
-      // 节流检查
-      const now = Date.now();
-      if (now - lastCheckTimeRef.current < PRELOAD_THROTTLE_MS) return;
-      lastCheckTimeRef.current = now;
+    const clearEarlyTimer = () => {
+      if (earlyTimerRef.current) {
+        clearTimeout(earlyTimerRef.current);
+        earlyTimerRef.current = null;
+      }
+    };
 
+    const triggerPreload = (requireNearEnd: boolean) => {
       const state = useMusicStore.getState();
       const { isPlaying, isRepeat, queue, currentIndex, quality } = state;
 
       // 前置条件检查
       if (!isPlaying) return;
-      if (!navigator.onLine) return;
+      if (!navigator.onLine && !canUseNetwork()) return;
       if (!queue.length) return;
       if (queue.length <= 1 && !isRepeat) return;
 
-      const duration = audio.duration || 0;
-      const currentTime = audio.currentTime || 0;
-      const remaining = duration - currentTime;
-
-      // 时间阈值检查
-      if (duration <= 30 || remaining > PRELOAD_THRESHOLD_SECONDS) return;
+      if (requireNearEnd) {
+        const duration = audio.duration || 0;
+        const currentTime = audio.currentTime || 0;
+        const remaining = duration - currentTime;
+        if (duration <= 30 || remaining > PRELOAD_THRESHOLD_SECONDS) return;
+      }
 
       // 计算下一首索引
       const nextIndex = (currentIndex + 1) % queue.length;
       const nextTrack = queue[nextIndex];
       const currentTrack = queue[currentIndex];
-      if (!nextTrack) return;
-      if (!currentTrack) return;
+      if (!nextTrack || !currentTrack) return;
 
       // 本地音源无需预加载
       if (nextTrack.source === "local") return;
@@ -93,7 +101,6 @@ export function useAudioPreloader(
       void (async () => {
         try {
           const qualityNum = parseInt(quality, 10) || 192;
-          const { resolveTrackUrl } = await import("@/lib/audio-resolver");
           if (!stillOwnsPreload()) return;
           const { url } = await resolveTrackUrl(
             nextTrack,
@@ -106,10 +113,8 @@ export function useAudioPreloader(
 
           if (!url) return;
 
-          // URL resolution already warms the session-memory cache.
-          // Fetching a cross-origin audio response with no-cors can download
-          // the entire recording while producing an opaque response that the
-          // media element/SW cannot reliably reuse, so do not prefetch bytes.
+          // URL resolution already warms the session-memory cache (or offline
+          // blob map). Never prefetch raw audio bytes with no-cors.
           preloadedKeyRef.current = preloadKey;
 
           logger.info("useAudioPreloader", "Preload success", {
@@ -132,8 +137,30 @@ export function useAudioPreloader(
       })();
     };
 
+    const handlePlaying = () => {
+      // Already preloaded for the current track: nothing to schedule.
+      if (preloadedKeyRef.current) return;
+      clearEarlyTimer();
+      earlyTimerRef.current = setTimeout(() => {
+        earlyTimerRef.current = null;
+        triggerPreload(false);
+      }, EARLY_PRELOAD_DELAY_MS);
+    };
+
+    const handleTimeUpdate = () => {
+      // Once preloaded, short-circuit immediately without waking store logic.
+      if (preloadedKeyRef.current) return;
+      const now = Date.now();
+      if (now - lastCheckTimeRef.current < PRELOAD_THROTTLE_MS) return;
+      lastCheckTimeRef.current = now;
+      triggerPreload(true);
+    };
+
+    audio.addEventListener("playing", handlePlaying);
     audio.addEventListener("timeupdate", handleTimeUpdate);
     return () => {
+      clearEarlyTimer();
+      audio.removeEventListener("playing", handlePlaying);
       audio.removeEventListener("timeupdate", handleTimeUpdate);
       preloadControllerRef.current?.abort();
     };
@@ -147,6 +174,10 @@ export function useAudioPreloader(
         state.currentIndex !== prevState.currentIndex ||
         state.quality !== prevState.quality
       ) {
+        if (earlyTimerRef.current) {
+          clearTimeout(earlyTimerRef.current);
+          earlyTimerRef.current = null;
+        }
         preloadedKeyRef.current = null;
         requestIdRef.current++;
         preloadControllerRef.current?.abort();

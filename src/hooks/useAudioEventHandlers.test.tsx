@@ -291,4 +291,26 @@ describe("useAudioEventHandlers pause confirm", () => {
     expect(vi.mocked(handleAutoMatch).mock.calls[1]?.[0]).toEqual(trackA);
     cleanup();
   });
+
+  it("skips timeupdate store writes while the page is hidden", () => {
+    const { audio, cleanup } = setup();
+    Object.defineProperty(audio, "currentTime", {
+      configurable: true,
+      value: 42,
+    });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+
+    useMusicStore.setState({ currentAudioTime: 0 });
+    audio.dispatchEvent(new Event("timeupdate"));
+    expect(useMusicStore.getState().currentAudioTime).toBe(0);
+
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    cleanup();
+  });
 });

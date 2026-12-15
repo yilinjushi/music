@@ -11,12 +11,17 @@ import {
   isSameTrackIdentity,
   normalizeTrackUrlId,
 } from "@/lib/utils/track-identity";
+import { isSameOriginOpaqueAudioUrl } from "@/lib/utils/audio-url";
 import {
-  isSameOriginOpaqueAudioUrl,
-  normalizeAudioUrlForPlayback,
-} from "@/lib/utils/audio-url";
+  invalidateTrackUrlCache,
+  resolveTrackUrl,
+} from "@/lib/audio-resolver";
+import {
+  consumePrestartedTrack,
+  getCachedPlayableUrlSync,
+} from "@/lib/audio-prestart";
 
-const AUDIO_READY_TIMEOUT = 8000;
+const AUDIO_READY_TIMEOUT = 15000;
 type FallbackStage = "none" | "proxy" | "final";
 
 function isPlaybackBlockedError(error: unknown): boolean {
@@ -287,17 +292,21 @@ export function useAudioTrackLoader(
       const resumeTime = qualityChanged
         ? audio.currentTime
         : getState().currentAudioTime;
-      // Offline, a remembered network URL is useless: let the resolver pick
-      // the copy stored on the phone instead.
-      const cachedPrimaryUrl =
-        !isRecovery && canUseNetwork()
-          ? useUrlCacheStore.getState().get(trackKey)
-          : undefined;
-      if (!qualityChanged) audio.pause();
+      const cachedSync = !isRecovery
+        ? getCachedPlayableUrlSync(currentTrack, quality)
+        : null;
+      const cachedPrimaryUrl = cachedSync?.url;
+
+      // Check whether `ended` or a Media Session skip already synchronously
+      // started this exact track on `audio` to keep the background session alive.
+      const prestarted =
+        !isRecovery && resumeTime === 0
+          ? consumePrestartedTrack(audio, trackKey)
+          : (consumePrestartedTrack(audio), null);
+
+      if (!qualityChanged && !prestarted) audio.pause();
 
       if (isRecovery) {
-        const { invalidateTrackUrlCache } =
-          await import("@/lib/audio-resolver");
         assertActive();
         await invalidateTrackUrlCache(
           currentTrack,
@@ -325,13 +334,18 @@ export function useAudioTrackLoader(
         }
 
         const absoluteAudioUrl = new URL(audioUrl, window.location.href).href;
+        const alreadyPrestarted = prestarted?.absoluteUrl === absoluteAudioUrl;
         const forceReload =
-          ownerChanged || isRecovery || (qualityChanged && !skipQualityReload);
+          !alreadyPrestarted &&
+          (ownerChanged ||
+            isRecovery ||
+            (qualityChanged && !skipQualityReload));
         const shouldReload =
-          audio.src !== absoluteAudioUrl ||
-          forceReload ||
-          audio.readyState < 1 ||
-          !!audio.error;
+          !alreadyPrestarted &&
+          (audio.src !== absoluteAudioUrl ||
+            forceReload ||
+            audio.readyState < 1 ||
+            !!audio.error);
         // A new owned load supersedes a terminal marker left by the preceding
         // request. While this request is switching, its errors remain loader-
         // owned through isSwitchingTrackRef.
@@ -371,8 +385,14 @@ export function useAudioTrackLoader(
         // can retry once media is ready. Other failures keep rejecting, and
         // Promise.all below observes them immediately instead of letting a
         // later readiness timeout hide the real play() error.
-        const earlyPlayAttempt = shouldStartBeforeReady
-          ? audio.play().then(
+        const rawEarlyPlayPromise =
+          alreadyPrestarted && prestarted
+            ? prestarted.playPromise
+            : shouldStartBeforeReady
+              ? audio.play()
+              : null;
+        const earlyPlayAttempt = rawEarlyPlayPromise
+          ? rawEarlyPlayPromise.then(
               () => ({ interrupted: false as const }),
               (error: unknown) => {
                 if (isPlayInterruptionError(error)) {
@@ -402,7 +422,9 @@ export function useAudioTrackLoader(
             if (!audio.paused) audio.pause();
             return;
           }
-          audio.currentTime = resumeTime;
+          if (!alreadyPrestarted || audio.currentTime !== resumeTime) {
+            if (!alreadyPrestarted) audio.currentTime = resumeTime;
+          }
           audio.playbackRate = getState().playbackSpeed;
           assertActive();
           if (!getState().isPlaying) return;
@@ -438,7 +460,6 @@ export function useAudioTrackLoader(
         )
           return { url: remoteUrlRef.current };
 
-        const { resolveTrackUrl } = await import("@/lib/audio-resolver");
         assertActive();
         const result = await resolveTrackUrl(
           currentTrack,
@@ -454,11 +475,11 @@ export function useAudioTrackLoader(
       };
 
       try {
-        // useAudioPreloader warms this memory cache near the end of the
-        // current track. Consume it synchronously so the normal ended path can
+        // useAudioPreloader warms this memory cache shortly after the previous
+        // track starts playing. Consume it synchronously so track transitions
         // set src and request play before yielding to background throttling.
         const primaryUrl = cachedPrimaryUrl
-          ? normalizeAudioUrlForPlayback(cachedPrimaryUrl)
+          ? cachedPrimaryUrl
           : (await resolveOptimalUrl()).url;
         if (cachedPrimaryUrl) remoteUrlRef.current = primaryUrl;
         assertActive();
@@ -471,7 +492,11 @@ export function useAudioTrackLoader(
             state.currentIndex + 1
           );
           assertActive();
-          if (isLocalOnly() && navigator.onLine) {
+          if (
+            isLocalOnly() &&
+            navigator.onLine &&
+            document.visibilityState !== "hidden"
+          ) {
             toast("离线模式：这首歌没存到手机", { id: "local-only-skip" });
           }
           if (nextIdx !== null && nextIdx !== state.currentIndex) {
@@ -494,7 +519,7 @@ export function useAudioTrackLoader(
           assertActive();
           if (isPlaybackBlockedError(err)) throw err;
 
-          // 代理备用线路容灾
+          // 代理备用线路容灾（静默切换，避免频繁弹窗打扰）
           if (
             getState().enableProxyFallback &&
             source !== "local" &&
@@ -506,7 +531,10 @@ export function useAudioTrackLoader(
           ) {
             assertActive();
             fallbackStageRef.current.stage = "proxy";
-            toast("已切换备用线路", { icon: "🌐", id: "proxy-notice" });
+            logger.info("useAudioTrackLoader", "Falling back to proxy route", {
+              trackId,
+              source,
+            });
             const proxyUrl = getProxyUrl(remoteUrlRef.current);
             await play(proxyUrl);
             assertActive();
@@ -594,7 +622,11 @@ export function useAudioTrackLoader(
         audio.dataset.terminalLoadFailure = requestMarker;
         audio.pause();
         getState().setCurrentAudioUrl(null);
-        toast.error("播放失败，已自动切到下一首");
+        if (document.visibilityState !== "hidden") {
+          toast.error("播放失败，已自动切到下一首", {
+            id: "playback-skip-error",
+          });
+        }
 
         const state = getState();
         if (state.incrementFailures() >= state.maxConsecutiveFailures) {

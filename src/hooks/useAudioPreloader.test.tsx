@@ -138,4 +138,36 @@ describe("useAudioPreloader", () => {
     expect(fetch).not.toHaveBeenCalled();
     cleanup();
   });
+
+  it("preloads the next track shortly after playing starts for screen-off transitions", async () => {
+    vi.useFakeTimers();
+    try {
+      resolver.resolveTrackUrl.mockResolvedValue({
+        url: "https://audio.test/next-early.mp3",
+      });
+      const { audio, cleanup } = setup();
+      Object.defineProperty(audio, "currentTime", {
+        configurable: true,
+        value: 2,
+      });
+
+      audio.dispatchEvent(new Event("playing"));
+      expect(resolver.resolveTrackUrl).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(2_100);
+        await Promise.resolve();
+      });
+
+      expect(resolver.resolveTrackUrl).toHaveBeenCalledTimes(1);
+      expect(resolver.resolveTrackUrl).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "next" }),
+        192,
+        expect.any(AbortSignal)
+      );
+      cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
