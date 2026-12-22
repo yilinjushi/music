@@ -66,7 +66,11 @@ import {
   syncOfflineAudio,
   type OfflineSyncProgress,
 } from "@/lib/offline-audio";
-import { readHomeList, writeHomeList } from "@/lib/home-list-cache";
+import {
+  readHomeList,
+  reuseCompleteHomeList,
+  writeHomeList,
+} from "@/lib/home-list-cache";
 import {
   canUseNetwork,
   setManualLocalOnly,
@@ -161,6 +165,14 @@ export function NeteaseDetail({
     useDetailPage<UnifiedDetail>(
       async (signal) => {
         if (!id) throw new Error("No id");
+        const saved =
+          compact && type === "playlist"
+            ? readHomeList<UnifiedDetail>(id)
+            : null;
+        // Offline mode never touches the network once the whole list is saved.
+        if (saved && saved.detail.hasMore === false && !canUseNetwork()) {
+          return saved;
+        }
 
         let rawDetail: UnifiedDetail;
         let rawTracks: SongDetail[];
@@ -217,7 +229,14 @@ export function NeteaseDetail({
           detail: rawDetail,
           tracks: rawTracks.map((s) => convertSongToMusicTrack(s)),
         };
-        if (compact && type === "playlist") writeHomeList(id, result);
+        if (compact && type === "playlist") {
+          const unchanged = reuseCompleteHomeList(saved, result);
+          if (unchanged) return unchanged;
+          // Keep a complete older list until the new one is complete too.
+          if (!result.detail.hasMore || saved?.detail.hasMore !== false) {
+            writeHomeList(id, result);
+          }
+        }
         return result;
       },
       [id, type, authenticated, refreshKey],
@@ -497,12 +516,19 @@ export function NeteaseDetail({
         }
         setTracks((prev) => [...prev, ...newTracks]);
         setOffset(nextOffset);
-        setHasMore(
+        const more =
           res.hasMore ??
-            (detail?.trackCount
-              ? nextOffset < detail.trackCount
-              : newTracks.length > 0)
-        );
+          (detail?.trackCount
+            ? nextOffset < detail.trackCount
+            : newTracks.length > 0);
+        setHasMore(more);
+        // Skip saving if a refresh replaced the list while this page loaded.
+        if (compact && detail && !more && tracksRef.current === tracks) {
+          writeHomeList(id, {
+            detail: { ...detail, hasMore: false, nextOffset },
+            tracks: [...tracks, ...newTracks],
+          });
+        }
         return;
       }
 

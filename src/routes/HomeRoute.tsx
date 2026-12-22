@@ -9,7 +9,7 @@ import { useNeteaseStore } from "@/store/netease-store";
 import { usePlayHelper } from "@/hooks/usePlayHelper";
 import { useMusicStore } from "@/store/music-store";
 import { getOptionalTrackIdentityKey } from "@/lib/utils/track-identity";
-import { canUseNetwork } from "@/lib/network-policy";
+import { canUseNetwork, useManualLocalOnly } from "@/lib/network-policy";
 import {
   getUnavailableTrackIds,
   requestNeteasePlaylistSync,
@@ -54,7 +54,10 @@ export function HomeRoute() {
     authenticated ? "authenticated" : "checking"
   );
 
+  const offlineMode = useManualLocalOnly();
   useEffect(() => {
+    // 离线模式或没有网络：沿用上次的登录状态，不联网确认。切回在线会再确认。
+    if (useNeteaseStore.getState().authenticated && !canUseNetwork()) return;
     const controller = new AbortController();
     void getNeteaseSession(controller.signal)
       .then((profile) => {
@@ -69,12 +72,14 @@ export function HomeRoute() {
       })
       .catch(() => {
         if (controller.signal.aborted) return;
+        // 登录失效（401）时请求层已经清掉登录状态；信号差、超时等失败不算登出。
+        if (useNeteaseStore.getState().authenticated) return;
         clearSession();
         setSessionState("unauthenticated");
       });
 
     return () => controller.abort();
-  }, [clearSession, setSession]);
+  }, [clearSession, setSession, offlineMode]);
 
   useEffect(() => {
     if (sessionState === "authenticated" && !authenticated) {

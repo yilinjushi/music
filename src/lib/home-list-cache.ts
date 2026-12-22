@@ -1,9 +1,11 @@
 import type { MusicTrack } from "@/types/music";
 
 /**
- * Last-seen first page of the 红心 list, so the home page can show songs at
- * once on launch while the fresh list loads in the background. Track metadata
- * only (no credentials); removed on logout with the other session caches.
+ * Last-seen 红心 list, so the home page can show songs at once on launch while
+ * the fresh list loads in the background, and needs no network at all in
+ * offline mode. Holds the first page until every page has been loaded once
+ * (then `detail.hasMore` is false). Track metadata only (no credentials);
+ * removed on logout with the other session caches.
  */
 const PREFIX = "home-list-v1:";
 
@@ -31,6 +33,24 @@ export function writeHomeList<T>(id: string, value: HomeListSnapshot<T>): void {
   } catch {
     // Storage full or unavailable: the cache is only an optimisation.
   }
+}
+
+/**
+ * The complete saved list if the freshly fetched first page shows that
+ * nothing changed, so the remaining pages need not be downloaded again.
+ */
+export function reuseCompleteHomeList<
+  T extends { trackCount: number; hasMore?: boolean },
+>(
+  saved: HomeListSnapshot<T> | null,
+  fresh: HomeListSnapshot<T>
+): HomeListSnapshot<T> | null {
+  if (!saved || saved.detail.hasMore !== false) return null;
+  if (saved.detail.trackCount !== fresh.detail.trackCount) return null;
+  if (fresh.tracks.length > saved.tracks.length) return null;
+  return fresh.tracks.every((track, i) => track.id === saved.tracks[i].id)
+    ? saved
+    : null;
 }
 
 export function clearHomeList(): void {

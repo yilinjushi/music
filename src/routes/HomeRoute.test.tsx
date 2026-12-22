@@ -37,14 +37,18 @@ vi.mock("@/store/music-store", () => ({
     selector({ queue: [], currentIndex: 0, isPlaying: false }),
 }));
 vi.mock("@/store/netease-store", () => ({
-  useNeteaseStore: (selector: (state: typeof neteaseState) => unknown) =>
-    selector(neteaseState),
+  useNeteaseStore: Object.assign(
+    (selector: (state: typeof neteaseState) => unknown) =>
+      selector(neteaseState),
+    { getState: () => neteaseState }
+  ),
 }));
 vi.mock("react-router-dom", () => ({
   useNavigate: () => vi.fn(),
 }));
 
 import { HomeRoute } from "./HomeRoute";
+import { setManualLocalOnly } from "@/lib/network-policy";
 
 const profile = {
   userId: 42,
@@ -83,9 +87,9 @@ describe("HomeRoute", () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector("[data-testid=home-playlist]")?.textContent).toBe(
-      "neplaylist_366135532"
-    );
+    expect(
+      container.querySelector("[data-testid=home-playlist]")?.textContent
+    ).toBe("neplaylist_366135532");
     expect(container.querySelector("[data-testid=home-login]")).toBeNull();
   });
 
@@ -96,9 +100,40 @@ describe("HomeRoute", () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector("[data-testid=home-login]")?.textContent).toBe(
-      "autoOpen=true"
-    );
+    expect(
+      container.querySelector("[data-testid=home-login]")?.textContent
+    ).toBe("autoOpen=true");
     expect(container.querySelector("[data-testid=home-playlist]")).toBeNull();
+  });
+
+  const render = () =>
+    act(async () => {
+      root.render(<HomeRoute />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+  it("trusts the saved login in offline mode without any request", async () => {
+    neteaseState.authenticated = true;
+    setManualLocalOnly(true);
+    try {
+      await render();
+      expect(api.getNeteaseSession).not.toHaveBeenCalled();
+      expect(
+        container.querySelector("[data-testid=home-playlist]")
+      ).not.toBeNull();
+    } finally {
+      act(() => setManualLocalOnly(false));
+    }
+  });
+
+  it("does not treat a failed session check as a logout", async () => {
+    neteaseState.authenticated = true;
+    api.getNeteaseSession.mockRejectedValue(new TypeError("Failed to fetch"));
+    await render();
+    expect(neteaseState.clearSession).not.toHaveBeenCalled();
+    expect(
+      container.querySelector("[data-testid=home-playlist]")
+    ).not.toBeNull();
   });
 });
