@@ -108,6 +108,38 @@ async function loadBlobUrl(songId: string): Promise<string | null> {
   }
 }
 
+/**
+ * Download the next song ahead of time and load it, so it starts at once when
+ * the current one ends. Only for files the server already stores (`url` is the
+ * opaque cache path); a later sync removes it again unless it is a 红心 song.
+ */
+export async function storeNextOfflineAudio(
+  track: Pick<MusicTrack, "id" | "source">,
+  url: string,
+  signal: AbortSignal
+): Promise<void> {
+  const songId = neteaseId(track);
+  if (!songId || !isOfflineCapable() || !canUseNetwork()) return;
+  try {
+    const path = await audioPath(songId);
+    if (url !== path || signal.aborted) return;
+    const response = await fetch(path, {
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      return;
+    }
+    const cache = await caches.open(OFFLINE_CACHE);
+    await cache.put(path, response);
+    if (!signal.aborted) await getOfflineAudioUrl(track);
+  } catch {
+    // Playback falls back to streaming the URL.
+  }
+}
+
 /** Whether the song is already stored on this phone (cheap cache lookup). */
 export async function hasOfflineAudio(
   track: Pick<MusicTrack, "id" | "source">

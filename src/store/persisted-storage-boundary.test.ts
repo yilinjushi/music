@@ -4,7 +4,12 @@ import {
   createHistoryStateStorage,
   HISTORY_STORE_VERSION,
 } from "./history-store";
-import { createMusicStateStorage, MUSIC_STORE_VERSION } from "./music-store";
+import {
+  createMusicPersistStorage,
+  createMusicStateStorage,
+  MUSIC_STORE_VERSION,
+  useMusicStore,
+} from "./music-store";
 
 function memoryStorage(initial: string): StateStorage & {
   read: () => string | null;
@@ -57,6 +62,48 @@ describe("current-version persisted storage boundaries", () => {
       state: { history: [safeTrack] },
       version: HISTORY_STORE_VERSION,
     });
+  });
+
+  it("cleans contaminated music state on read and rewrites the copy", async () => {
+    const base = memoryStorage(
+      JSON.stringify({
+        state: {
+          queue: [safeTrack, { ...safeTrack, id: "x", token: "read-canary" }],
+          arbitraryCredential: "MUSIC_U=read-canary",
+        },
+        version: MUSIC_STORE_VERSION,
+      })
+    );
+
+    const value = await createMusicPersistStorage(base).getItem("music");
+
+    expect(value).toEqual({
+      state: { favorites: [], queue: [safeTrack], playlists: [] },
+      version: MUSIC_STORE_VERSION,
+    });
+    expect(base.read()).not.toContain("read-canary");
+  });
+
+  it("drops an unreadable music envelope", async () => {
+    const base = memoryStorage("{broken");
+    expect(await createMusicPersistStorage(base).getItem("music")).toBeNull();
+    expect(base.read()).toBeNull();
+  });
+
+  it("hands only sanitized state to the music writer", () => {
+    const { partialize } = useMusicStore.persist.getOptions();
+    const written = JSON.stringify(
+      partialize!({
+        ...useMusicStore.getState(),
+        queue: [
+          safeTrack,
+          { ...safeTrack, id: "unsafe", cookie: "MUSIC_U=write-canary" },
+        ] as never,
+        favorites: [{ ...safeTrack, unknownField: "write-canary" }] as never,
+      })
+    );
+    expect(written).toContain('"id":"safe"');
+    expect(written).not.toContain("write-canary");
   });
 
   it("rewrites contaminated music envelopes before hydration", async () => {

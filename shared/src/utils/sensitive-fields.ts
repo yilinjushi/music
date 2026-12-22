@@ -160,6 +160,8 @@ export function compactSensitiveFieldName(value: string): string {
 /** Return the original string plus at most four URL-decoded variants. */
 export function sensitiveDecodeVariants(value: string): string[] {
   const variants = [value];
+  // Decoding only ever changes '%' escapes and '+'.
+  if (!/[%+]/.test(value)) return variants;
   let current = value;
 
   for (let pass = 0; pass < SENSITIVE_DECODE_PASSES; pass += 1) {
@@ -182,7 +184,27 @@ export function sensitiveDecodeVariants(value: string): string[] {
   return variants;
 }
 
+/**
+ * Field names come from a small fixed set of object keys, yet are checked for
+ * every song of a playlist. Bounded so untrusted names cannot grow it.
+ */
+const MAX_CACHED_FIELD_NAMES = 512;
+const sensitiveFieldNameCache = new Map<string, boolean>();
+
 export function isCanonicalSensitiveFieldName(value: string): boolean {
+  const cached = sensitiveFieldNameCache.get(value);
+  if (cached !== undefined) return cached;
+  const result = checkSensitiveFieldName(value);
+  if (
+    value.length <= 64 &&
+    sensitiveFieldNameCache.size < MAX_CACHED_FIELD_NAMES
+  ) {
+    sensitiveFieldNameCache.set(value, result);
+  }
+  return result;
+}
+
+function checkSensitiveFieldName(value: string): boolean {
   return sensitiveDecodeVariants(value).some((variant) => {
     const compact = compactSensitiveFieldName(variant);
     return (
@@ -256,6 +278,9 @@ export function classifyCanonicalSensitiveAssignments(
 
 /** Detect sensitive assignments or bare credentials through the decode policy. */
 export function containsCanonicalSensitiveAssignment(value: string): boolean {
+  // Every pattern needs one of these: '=' or ':' for an assignment, white
+  // space for a bare credential, '.' for a JWT, '%' or '+' for an escape.
+  if (!/[=:.%+\s]/.test(value)) return false;
   return sensitiveDecodeVariants(value).some(
     variantContainsSensitiveAssignment
   );

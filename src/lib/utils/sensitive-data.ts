@@ -66,12 +66,16 @@ function isFiniteNumber(value: unknown): value is number {
 
 function hasControlCharacter(value: string): boolean {
   return (
-    /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) ||
-    [...value].some((character) => {
-      const codePoint = character.codePointAt(0) ?? 0;
-      return codePoint < 32 || codePoint === 127;
-    })
+    /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) || hasRawControlCharacter(value)
   );
+}
+
+function hasRawControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
 }
 
 /**
@@ -274,14 +278,27 @@ function isStringArray(value: unknown): value is string[] {
   );
 }
 
+/**
+ * Clean copies of songs already checked. Songs are never edited in place (the
+ * stores always create a new object), so one check per object is enough; a
+ * long queue would otherwise be re-scanned on every tap and every save.
+ */
+const sanitizedTracks = new WeakMap<object, MusicTrack>();
+
 export function sanitizeTrackForPersistence(value: unknown): MusicTrack | null {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    containsSensitiveData(value)
-  ) {
-    return null;
+  if (typeof value !== "object" || value === null) return null;
+  const known = sanitizedTracks.get(value);
+  if (known) return known;
+  const clean = checkTrackForPersistence(value);
+  if (clean) {
+    sanitizedTracks.set(value, clean);
+    sanitizedTracks.set(clean, clean);
   }
+  return clean;
+}
+
+function checkTrackForPersistence(value: object): MusicTrack | null {
+  if (containsSensitiveData(value)) return null;
 
   const track = value as Record<string, unknown>;
   if (
@@ -372,6 +389,24 @@ export function sanitizeTrackList(values: unknown): MusicTrack[] {
     const track = sanitizeTrackForPersistence(value);
     return track ? [track] : [];
   });
+}
+
+const WARM_CHUNK = 20;
+
+/**
+ * Check a long list ahead of time, a few songs per step, so that tapping the
+ * first song does not wait for the whole list. Returns a cancel function.
+ */
+export function warmTrackChecks(tracks: MusicTrack[]): () => void {
+  let next = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  const step = () => {
+    const end = Math.min(next + WARM_CHUNK, tracks.length);
+    for (; next < end; next += 1) sanitizeTrackForPersistence(tracks[next]);
+    if (next < tracks.length) timer = setTimeout(step, 16);
+  };
+  timer = setTimeout(step, 300);
+  return () => clearTimeout(timer);
 }
 
 export function sanitizePlaylistForPersistence(

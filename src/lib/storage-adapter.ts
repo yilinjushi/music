@@ -11,7 +11,7 @@ interface SanitizingStorageOptions<T> {
   sanitize: (value: unknown) => T;
 }
 
-function readPersistEnvelope(value: string): PersistEnvelope | null {
+export function readPersistEnvelope(value: string): PersistEnvelope | null {
   try {
     const parsed: unknown = JSON.parse(value);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

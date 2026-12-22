@@ -2,6 +2,7 @@ import { act, forwardRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NeteaseLogin } from "./NeteaseLogin";
+import { setManualLocalOnly } from "@/lib/network-policy";
 import { useNeteaseStore } from "@/store/netease-store";
 import { useMarketSession } from "@/store/session/market-session";
 
@@ -166,6 +167,24 @@ describe("NeteaseLogin account operation ownership", () => {
     act(() => root.unmount());
     container.remove();
     vi.restoreAllMocks();
+  });
+
+  it("never logs out because of offline mode or a failed check", async () => {
+    await act(async () => useNeteaseStore.getState().setSession(oldProfile));
+    api.getNeteaseSession.mockClear();
+    api.getNeteaseSession.mockRejectedValue(new Error("network"));
+
+    setManualLocalOnly(true);
+    act(() => root.render(<NeteaseLogin key="offline" />));
+    await flush();
+    expect(api.getNeteaseSession).not.toHaveBeenCalled();
+    expect(useNeteaseStore.getState().authenticated).toBe(true);
+
+    setManualLocalOnly(false);
+    act(() => root.render(<NeteaseLogin key="online" />));
+    await flush();
+    expect(api.getNeteaseSession).toHaveBeenCalled();
+    expect(useNeteaseStore.getState().authenticated).toBe(true);
   });
 
   it("renders a smaller QR source and exposes a long-pressable image", async () => {

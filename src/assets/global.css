@@ -124,7 +124,7 @@
   --tab-bar-safe-height: calc(
     var(--tab-bar-base-height) + var(--safe-area-bottom)
   );
-  --now-playing-base-height: 72px;
+  --now-playing-base-height: 68px;
   --now-playing-safe-height: calc(
     var(--now-playing-base-height) + var(--safe-area-bottom)
   );

@@ -31,6 +31,7 @@ import {
 import { useNavigate, useLocation } from "react-router-dom";
 import { useMusicStore } from "@/store/music-store";
 import { MusicProviderFactory } from "@/lib/music-provider";
+import { useManualLocalOnly } from "@/lib/network-policy";
 import { logger } from "@/lib/logger";
 import { MusicCommentsDrawer } from "./MusicCommentsDrawer";
 import { handleAutoMatch } from "@/lib/audio-match";
@@ -64,6 +65,8 @@ interface MusicTrackMobileMenuProps {
   customActions?: ReactNode;
   triggerClassName?: string;
   onNavigate?: () => void;
+  /** The menu is opened from elsewhere (a list shares one menu). */
+  hideTrigger?: boolean;
 }
 
 const ActionButton = ({
@@ -79,7 +82,7 @@ const ActionButton = ({
 }) => (
   <Button
     variant="ghost"
-    className={cn("justify-start w-full", className)}
+    className={cn("h-12 w-full shrink-0 justify-start", className)}
     onClick={onClick}
   >
     <Icon className="mr-2 h-4 w-4 shrink-0" />
@@ -102,8 +105,11 @@ export function MusicTrackMobileMenu({
   customActions,
   triggerClassName,
   onNavigate,
+  hideTrigger,
 }: MusicTrackMobileMenuProps) {
   const coverUrl = useMusicCover(track, open);
+  // Offline mode: hide the actions that need the network.
+  const localOnly = useManualLocalOnly();
   const navigate = useNavigate();
   const location = useLocation();
   const [showArtistSelection, setShowArtistSelection] = useState(false);
@@ -240,21 +246,23 @@ export function MusicTrackMobileMenu({
   return (
     <div>
       <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerTrigger asChild>
-          <Button
-            size="icon"
-            variant="ghost"
-            className={cn("h-8 w-8", triggerClassName)}
-            onClick={(e) => e.stopPropagation()}
-            title="更多"
-            aria-label={`更多歌曲操作：${track.name}`}
-          >
-            <MoreVertical className="h-4 w-4" />
-          </Button>
-        </DrawerTrigger>
+        {!hideTrigger && (
+          <DrawerTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className={cn("h-8 w-8", triggerClassName)}
+              onClick={(e) => e.stopPropagation()}
+              title="更多"
+              aria-label={`更多歌曲操作：${track.name}`}
+            >
+              <MoreVertical className="h-4 w-4" />
+            </Button>
+          </DrawerTrigger>
+        )}
         <DrawerContent onClick={(e) => e.stopPropagation()}>
           <DrawerTitle className="sr-only">歌曲菜单</DrawerTitle>
-          <div className="flex items-center gap-4 px-6 py-4">
+          <div className="flex shrink-0 items-center gap-4 px-6 py-4">
             <MusicCover
               src={coverUrl}
               alt={track.name}
@@ -269,7 +277,7 @@ export function MusicTrackMobileMenu({
               </div>
             </div>
           </div>
-          <div className="p-4 flex flex-col gap-2">
+          <div className="flex min-h-0 flex-col overflow-y-auto px-4 pb-2">
             {onToggleLike && (
               <ActionButton
                 icon={Heart}
@@ -284,7 +292,7 @@ export function MusicTrackMobileMenu({
                 {isFavorite ? "取消喜欢" : "喜欢"}
               </ActionButton>
             )}
-            {onDownload && (
+            {onDownload && !localOnly && (
               <ActionButton
                 icon={Download}
                 onClick={() => {
@@ -319,7 +327,7 @@ export function MusicTrackMobileMenu({
             )}
 
             {/* 如果支持评论，显示评论入口 */}
-            {provider.getComments && (
+            {provider.getComments && !localOnly && (
               <ActionButton
                 icon={MessageSquareQuote}
                 onClick={() => {
@@ -332,27 +340,29 @@ export function MusicTrackMobileMenu({
             )}
 
             {/* 直接 URL 没有可查询的平台详情。 */}
-            {track.source !== "url" && track.artist?.length > 0 && (
-              <ActionButton
-                icon={User}
-                onClick={() => {
-                  if (track.artist.length > 1) {
-                    setShowArtistSelection(true);
-                  } else {
-                    handleSearch(
-                      track.artist[0],
-                      "artist",
-                      undefined,
-                      track.artist_ids?.[0]
-                    );
-                  }
-                }}
-              >
-                歌手：{track.artist.join(" / ")}
-              </ActionButton>
-            )}
+            {!localOnly &&
+              track.source !== "url" &&
+              track.artist?.length > 0 && (
+                <ActionButton
+                  icon={User}
+                  onClick={() => {
+                    if (track.artist.length > 1) {
+                      setShowArtistSelection(true);
+                    } else {
+                      handleSearch(
+                        track.artist[0],
+                        "artist",
+                        undefined,
+                        track.artist_ids?.[0]
+                      );
+                    }
+                  }}
+                >
+                  歌手：{track.artist.join(" / ")}
+                </ActionButton>
+              )}
 
-            {track.source !== "url" && track.album && (
+            {!localOnly && track.source !== "url" && track.album && (
               <ActionButton
                 icon={Disc}
                 onClick={() => {
@@ -369,17 +379,14 @@ export function MusicTrackMobileMenu({
             )}
 
             {/* 本地/直接 URL 或不在用户列表中的歌曲不可切换来源。 */}
-            <Button
-              variant="ghost"
-              className="justify-start w-full"
-              disabled={!canSwitchSource}
-              onClick={() => setShowSourceSwitch(true)}
-            >
-              <Link2 className="mr-2 h-4 w-4 shrink-0" />
-              <span className="truncate">
+            {canSwitchSource && !localOnly && (
+              <ActionButton
+                icon={Link2}
+                onClick={() => setShowSourceSwitch(true)}
+              >
                 音源：{sourceLabels[track.source] || track.source}
-              </span>
-            </Button>
+              </ActionButton>
+            )}
 
             {onRemove && (
               <ActionButton

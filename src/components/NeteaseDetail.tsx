@@ -22,6 +22,7 @@ import {
   SquareArrowOutUpRight,
   Album,
   Bookmark,
+  ListChecks,
   ListMusic,
   Download,
   Search,
@@ -49,6 +50,7 @@ import type { ArtistAlbumSheetNavigationState } from "@/lib/navigation/netease-d
 import { useArtistAlbumSheet } from "@/hooks/useArtistAlbumSheet";
 import { useMarketSession } from "@/store/session/market-session";
 import { logger } from "@/lib/logger";
+import { warmTrackChecks } from "@/lib/utils/sensitive-data";
 import { useDetailPage } from "@/hooks/useDetailPage";
 import { useExitLayer } from "@/hooks/useExitLayer";
 import {
@@ -112,6 +114,7 @@ interface UnifiedDetail {
 }
 
 const NETEASE_PLAYLIST_PAGE_SIZE = 100;
+let homeScrollTop = 0;
 
 export function NeteaseDetail({
   id,
@@ -240,9 +243,10 @@ export function NeteaseDetail({
         return result;
       },
       [id, type, authenticated, refreshKey],
-      compact && type === "playlist" && id
-        ? readHomeList<UnifiedDetail>(id)
-        : null
+      () =>
+        compact && type === "playlist" && id
+          ? readHomeList<UnifiedDetail>(id)
+          : null
     );
 
   useEffect(() => {
@@ -593,6 +597,17 @@ export function NeteaseDetail({
       }
     : undefined;
 
+  const cacheMenuContent = (
+    <>
+      <Download className="w-4 h-4 mr-2" />
+      {uncachedCount === null
+        ? "缓存到云端"
+        : uncachedCount === 0
+          ? "云端已全部缓存"
+          : `缓存到云端（还有 ${uncachedCount} 首未缓存）`}
+    </>
+  );
+
   const action = (
     <div className="flex items-center">
       {type === "artist" && (
@@ -629,13 +644,9 @@ export function NeteaseDetail({
             variant="ghost"
             size="icon"
             aria-label="更多详情操作"
-            className={
-              compact
-                ? "h-11 w-9 text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }
+            className="text-muted-foreground hover:text-foreground"
           >
-            <MoreVertical className={compact ? "h-6 w-6" : "w-5 h-5"} />
+            <MoreVertical className="w-5 h-5" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -649,12 +660,7 @@ export function NeteaseDetail({
           </DropdownMenuItem>
           {authenticated && type === "playlist" && (
             <DropdownMenuItem onClick={handleCachePlaylist}>
-              <Download className="w-4 h-4 mr-2" />
-              {uncachedCount === null
-                ? "缓存到云端"
-                : uncachedCount === 0
-                  ? "云端已全部缓存"
-                  : `缓存到云端（还有 ${uncachedCount} 首未缓存）`}
+              {cacheMenuContent}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -664,11 +670,12 @@ export function NeteaseDetail({
 
   const trackList = (
     headerLead?: React.ReactNode,
-    headerActions?: React.ReactNode
+    headerActions?: (startSelection: () => void) => React.ReactNode
   ) => (
     <MusicTrackList
       tracks={filteredTracks}
       scrollContainerRef={scrollRef}
+      initialScrollTop={compact ? homeScrollTop : 0}
       onPlay={(track) => onPlay(track, visibleTracks)}
       currentTrackKey={currentTrackKey}
       isPlaying={isPlaying}
@@ -683,9 +690,23 @@ export function NeteaseDetail({
     />
   );
 
+  useEffect(() => warmTrackChecks(tracks), [tracks]);
+
+  // Coming back to the home tab lands where the owner left the list.
+  const homeReady = compact && !loading && !error && !!detail;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!homeReady || !el) return;
+    const remember = () => {
+      homeScrollTop = el.scrollTop;
+    };
+    el.addEventListener("scroll", remember, { passive: true });
+    return () => el.removeEventListener("scroll", remember);
+  }, [homeReady]);
+
   if (compact && loading) return <DetailSkeleton onBack={onHeaderBack} bare />;
 
-  if (compact && !loading && !error && detail) {
+  if (homeReady && detail) {
     const total = detail.trackCount;
     const cached = cacheStatus?.ready ?? 0;
     const unavailableCount = cacheStatus?.unavailable.length ?? 0;
@@ -718,12 +739,12 @@ export function NeteaseDetail({
         </div>
       </div>
     );
-    const headerActions = (
+    const headerActions = (startSelection: () => void) => (
       <>
         <Button
           variant="ghost"
           size="icon"
-          className="h-11 w-9 text-foreground"
+          className="h-11 w-11 text-foreground"
           onClick={() => {
             if (searchOpen) setSearchQuery("");
             setSearchOpen(!searchOpen);
@@ -731,9 +752,9 @@ export function NeteaseDetail({
           aria-label={searchOpen ? "关闭搜索" : "搜索"}
         >
           {searchOpen ? (
-            <X className="h-6 w-6" />
+            <X className="size-5" />
           ) : (
-            <Search className="h-6 w-6" />
+            <Search className="size-5" />
           )}
         </Button>
         <button
@@ -749,10 +770,7 @@ export function NeteaseDetail({
           onClick={() => {
             const goOffline = !offlineMode;
             setManualLocalOnly(goOffline);
-            if (goOffline) {
-              toast("离线：只播手机里的歌，不联网", { id: "mode" });
-            } else {
-              toast("在线：联网并自动下载新歌和封面", { id: "mode" });
+            if (!goOffline) {
               retry();
               setManualSync((count) => count + 1);
             }
@@ -774,7 +792,32 @@ export function NeteaseDetail({
             {offlineMode ? "离线" : "在线"}
           </span>
         </button>
-        {action}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="更多"
+              className="h-11 w-11 text-foreground"
+            >
+              <MoreVertical className="size-5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem className="min-h-11" onClick={startSelection}>
+              <ListChecks className="mr-2 h-4 w-4" />
+              多选
+            </DropdownMenuItem>
+            {!offlineMode && (
+              <DropdownMenuItem
+                className="min-h-11"
+                onClick={handleCachePlaylist}
+              >
+                {cacheMenuContent}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </>
     );
     return (

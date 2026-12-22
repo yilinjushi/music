@@ -1,25 +1,16 @@
+import { memo } from "react";
 import { cn } from "@/lib/utils";
-import { buildDownloadKey, downloadMusicTrack } from "@/lib/utils/download";
-import { useMusicStore } from "@/store/music-store";
 import {
   MusicTrack,
   MergedMusicTrack,
   sourceBadgeStyles,
   sourceLabels,
 } from "@/types/music";
-import { useState } from "react";
-import { toastUtils } from "@/lib/utils/toast";
-import toast from "react-hot-toast";
-import { useShallow } from "zustand/react/shallow";
-import { AddToPlaylistDrawer } from "./AddToPlaylistDrawer";
-import { MusicTrackMobileMenu } from "./MusicTrackMobileMenu";
 import { MusicTrackVariants } from "./MusicTrackVariants";
 import { Checkbox } from "./ui/checkbox";
 import { Badge } from "./ui/badge";
-import { DatabaseZap, DollarSign, Gem, GripVertical } from "lucide-react";
-import { useDownloadStore } from "@/store/download-store";
+import { DollarSign, Gem, GripVertical, MoreVertical } from "lucide-react";
 
-// 预定义 Badge 样式，避免每次渲染都重新计算
 const PRIVILEGE_BADGES = {
   1: {
     label: "VIP",
@@ -52,141 +43,97 @@ function getPrivilegeBadge(track: MusicTrack) {
   return null;
 }
 
+/** Every row has this height, so the list never has to measure rows. */
+export const TRACK_ROW_HEIGHT = 72;
+
 interface MusicTrackItemProps {
   track: MusicTrack | MergedMusicTrack;
-  playlistId?: string;
   index: number;
   isCurrent?: boolean;
   isPlaying?: boolean;
   isSelected?: boolean;
-  onSelect?: () => void;
   showCheckbox?: boolean;
-  onPlay: () => void;
-  onRemove?: () => void;
-  removeLabel?: string;
-  confirmRemove?: boolean;
-  isDownloaded?: boolean; // 可选，未传则从 store 按需读取
-  quality?: string;
   showSourceBadge?: boolean;
+  /** Tap on the row: play it, or toggle it while selecting. */
+  onActivate: (index: number) => void;
+  onOpenMenu: (index: number) => void;
   className?: string;
-  style?: React.CSSProperties;
   dragHandleProps?: React.HTMLAttributes<HTMLDivElement>;
-  isSortable?: boolean;
 }
 
-export function MusicTrackItem({
+/**
+ * One row. Memoized and free of store subscriptions: scrolling and track
+ * changes re-render only the rows that really look different. The song menu is
+ * shared by the whole list (see TrackMenu).
+ */
+export const MusicTrackItem = memo(function MusicTrackItem({
   track,
-  playlistId,
   index,
   isCurrent,
   isPlaying,
   isSelected,
-  onSelect,
   showCheckbox,
-  onPlay,
-  onRemove,
-  removeLabel,
-  confirmRemove,
-  isDownloaded,
-  quality = "192",
-  showSourceBadge = true,
+  showSourceBadge,
+  onActivate,
+  onOpenMenu,
   className,
-  style,
   dragHandleProps,
-  isSortable,
 }: MusicTrackItemProps) {
-  const { addToFavorites, removeFromFavorites, isFavorite, addToNextPlay } =
-    useMusicStore(
-      useShallow((state) => ({
-        addToFavorites: state.addToFavorites,
-        removeFromFavorites: state.removeFromFavorites,
-        isFavorite: state.isFavorite,
-        addToNextPlay: state.addToNextPlay,
-      }))
-    );
-
-  // 按需读取下载状态（虚拟列表保证活跃 Item 极少，按需 selector 远比父组件全量 map 高效）
-  const downloadKey = buildDownloadKey(track);
-  const isDownloadedFromStore = useDownloadStore(
-    (s) => !!s.records[downloadKey]
-  );
-  const isDownloadedFinal = isDownloaded ?? isDownloadedFromStore;
-
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isAddToPlaylistOpen, setIsAddToPlaylistOpen] = useState(false);
-
-  const variants = (track as MergedMusicTrack).variants || [];
+  const variants = (track as MergedMusicTrack).variants;
   const badge = getPrivilegeBadge(track);
 
   return (
     <div
-      style={style}
+      style={{ height: TRACK_ROW_HEIGHT }}
       className={cn(
-        "group grid gap-4 items-center px-4 py-2.5 transition-all text-sm cursor-pointer",
-        "grid-cols-[1.75rem_1fr_auto]",
-        isSelected && showCheckbox ? "bg-primary/10" : "hover:bg-muted/50",
+        "flex items-center pl-5 pr-2",
+        isSelected && showCheckbox && "bg-primary/10",
         className
       )}
     >
       <div
-        className="col-span-2 grid min-h-11 grid-cols-[1.75rem_1fr] gap-4 items-center"
-        onClick={showCheckbox ? onSelect : onPlay}
+        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-4 active:opacity-60"
+        onClick={() => onActivate(index)}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            (showCheckbox ? onSelect : onPlay)?.();
+            onActivate(index);
           }
         }}
         role="button"
         tabIndex={0}
+        aria-current={isCurrent ? "true" : undefined}
         aria-label={
           showCheckbox
             ? `${isSelected ? "取消选择" : "选择"}：${track.name}`
             : `播放：${track.name}`
         }
       >
-        <div className="flex justify-center shrink-0">
-          {showCheckbox ? (
-            <Checkbox
-              checked={isSelected}
-              onClick={(e) => e.stopPropagation()}
-              onCheckedChange={() => onSelect?.()}
-            />
-          ) : (
-            <div className="relative w-4 h-4 flex items-center justify-center">
-              {isCurrent && isPlaying ? (
-                <span className="inline-flex h-3 w-3 rounded-full bg-primary" />
-              ) : (
-                <span
-                  className={cn(
-                    "font-mono text-muted-foreground opacity-70",
-                    isCurrent && "text-primary opacity-100"
-                  )}
-                >
-                  {index + 1}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="min-w-0 flex flex-col gap-0.5">
+        {showCheckbox && (
+          <Checkbox
+            checked={isSelected}
+            tabIndex={-1}
+            className="pointer-events-none shrink-0"
+          />
+        )}
+        <div className="min-w-0 flex-1">
           <div
             className={cn(
-              "text-lg font-medium flex items-center gap-1.5",
+              "flex items-center gap-1.5 text-[17px] font-medium leading-6",
               isCurrent && "text-primary"
             )}
           >
-            <span className="truncate" title={track.name}>
-              {track.name}
-            </span>
+            {isCurrent && isPlaying && (
+              <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
+            )}
+            <span className="truncate">{track.name}</span>
 
             {showSourceBadge && (
               <Badge
                 variant="outline"
                 className={cn(
-                  "shrink-0 text-[9px] px-1 py-0 h-3.5 leading-none font-normal",
+                  "h-3.5 shrink-0 px-1 py-0 text-[9px] font-normal leading-none",
                   sourceBadgeStyles[track.source] || sourceBadgeStyles.default
                 )}
               >
@@ -198,7 +145,7 @@ export function MusicTrackItem({
               <Badge
                 variant="secondary"
                 className={cn(
-                  "h-3.5 px-1 text-[9px] gap-0.5 flex items-center leading-none font-bold border",
+                  "flex h-3.5 items-center gap-0.5 border px-1 text-[9px] font-bold leading-none",
                   badge.className
                 )}
               >
@@ -207,71 +154,33 @@ export function MusicTrackItem({
               </Badge>
             )}
 
-            {isDownloadedFinal && (
-              <DatabaseZap className="h-3.5 w-3.5 text-muted-foreground/60" />
-            )}
-            <MusicTrackVariants variants={variants} />
+            {!!variants?.length && <MusicTrackVariants variants={variants} />}
           </div>
-          <div className="text-sm text-muted-foreground truncate opacity-70">
+          <div className="truncate text-[13px] leading-5 text-muted-foreground">
             {track.artist.join(" / ")}
             {track.album && ` • ${track.album}`}
           </div>
         </div>
       </div>
 
-      {/* Column 3: Actions */}
-      <div className="flex items-center justify-end gap-1">
-        {isSortable && (
-          <div
-            {...dragHandleProps}
-            className="cursor-grab active:cursor-grabbing p-1 text-muted-foreground/50 hover:text-foreground transition-colors touch-none mr-1"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <GripVertical className="h-4 w-4" />
-          </div>
-        )}
-        <MusicTrackMobileMenu
-          track={track}
-          playlistId={playlistId}
-          open={isMobileMenuOpen}
-          onOpenChange={(open) => {
-            setIsMobileMenuOpen(open);
-          }}
-          onAddToNextPlay={() => {
-            addToNextPlay(track);
-            toast.success("已添加到下一首播放");
-          }}
-          onAddToPlaylist={() => {
-            setIsAddToPlaylistOpen(true);
-          }}
-          onDownload={() => {
-            downloadMusicTrack(track, parseInt(quality));
-          }}
-          onToggleLike={() => {
-            if (isFavorite(track)) {
-              removeFromFavorites(track);
-              toast.success("已取消喜欢");
-            } else {
-              const error = addToFavorites(track);
-              if (error) {
-                toastUtils.info(error);
-              } else {
-                toast.success("已喜欢");
-              }
-            }
-          }}
-          isFavorite={isFavorite(track)}
-          onRemove={onRemove}
-          removeLabel={removeLabel}
-          confirmRemove={confirmRemove}
-        />
-
-        <AddToPlaylistDrawer
-          open={isAddToPlaylistOpen}
-          onOpenChange={setIsAddToPlaylistOpen}
-          track={track}
-        />
-      </div>
+      {dragHandleProps && (
+        <div
+          {...dragHandleProps}
+          className="flex h-11 w-11 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="h-5 w-5" />
+        </div>
+      )}
+      {!showCheckbox && (
+        <button
+          type="button"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted"
+          onClick={() => onOpenMenu(index)}
+          aria-label={`更多歌曲操作：${track.name}`}
+        >
+          <MoreVertical className="h-5 w-5" />
+        </button>
+      )}
     </div>
   );
-}
+});

@@ -6,6 +6,8 @@ import {
   getSubscribedAlbums,
 } from "@/lib/netease/netease-api";
 import type { ArtistAlbum } from "@/lib/netease/netease-types";
+import { OfflineNotice } from "@/components/OfflineNotice";
+import { useManualLocalOnly } from "@/lib/network-policy";
 import { MusicCover } from "@/components/MusicCover";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -31,6 +33,7 @@ function useMineData() {
   const setMineTab = useMusicStore((s) => s.setLastMineTab);
   const { mineData, setMineData } = useMarketSession();
   const { authenticated, user } = useNeteaseStore();
+  const localOnly = useManualLocalOnly();
   const sessionUser = authenticated && user ? user : null;
   const currentUserId = sessionUser?.userId ?? null;
   const [loading, setLoading] = useState(false);
@@ -141,7 +144,8 @@ function useMineData() {
       useMusicStore.getState().lastMineTab === mineTab;
 
     const fetchMineData = async () => {
-      if (!owner) {
+      // Offline mode: no requests. Going online runs this effect again.
+      if (!owner || localOnly) {
         setLoading(false);
         setError(null);
         return;
@@ -229,6 +233,7 @@ function useMineData() {
   }, [
     mineTab,
     currentUserId,
+    localOnly,
     sessionUser,
     mineData.recommend,
     mineData.created,
@@ -426,12 +431,15 @@ export function MineSection({ embedded = false }: { embedded?: boolean } = {}) {
 
   const activeTabConfig = tabs.find((t) => t.id === mineTab) || tabs[0];
   const isDataReady = !!mineData[mineTab as keyof typeof mineData];
+  const localOnly = useManualLocalOnly();
+
+  if (localOnly && currentUserId) return <OfflineNotice />;
 
   return (
     <div className={embedded ? "space-y-4" : "p-4 pb-bottom-stack space-y-6"}>
       <div
         className={cn(
-          "flex items-center justify-between mb-4 px-1 relative",
+          "flex items-center justify-between mb-4 relative",
           SUB_TAB_HEIGHT
         )}
       >
@@ -442,9 +450,9 @@ export function MineSection({ embedded = false }: { embedded?: boolean } = {}) {
               key={tab.id}
               onClick={() => setMineTab(tab.id)}
               className={cn(
-                "min-h-11 min-w-11 text-[15px] transition-all whitespace-nowrap",
+                "min-h-11 min-w-11 whitespace-nowrap text-left text-[15px]",
                 mineTab === tab.id
-                  ? "font-bold text-foreground tracking-wide"
+                  ? "font-bold text-foreground"
                   : "font-medium text-muted-foreground hover:text-foreground"
               )}
               aria-pressed={mineTab === tab.id}
@@ -462,7 +470,7 @@ export function MineSection({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
       </div>
 
-      <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+      <div>
         {loading && !isDataReady ? (
           <div className="h-60 flex items-center justify-center text-muted-foreground">
             <Loader2 className="h-6 w-6 animate-spin text-primary" />

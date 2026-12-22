@@ -18,7 +18,10 @@ import { logger } from "@/lib/logger";
 import { useMusicStore } from "@/store/music-store";
 import { toastUtils } from "@/lib/utils/toast";
 
+import { isLocalOnly, useManualLocalOnly } from "@/lib/network-policy";
+
 import { Input } from "./ui/input";
+import { OfflineNotice } from "./OfflineNotice";
 import {
   type MusicTrack,
   type MusicSource,
@@ -86,6 +89,7 @@ export function MusicSearchView({
     }))
   );
 
+  const localOnly = useManualLocalOnly();
   const abortRef = useRef<AbortController | null>(null);
   const versionRef = useRef(0);
   const seenRef = useRef(new Set<string>());
@@ -118,7 +122,11 @@ export function MusicSearchView({
   useEffect(() => {
     const fetchSuggestions = async () => {
       // 守卫 1：空查询或正在搜索 → 清空并隐藏
-      if (!debouncedSearchQuery.trim() || isSearchingRef.current) {
+      if (
+        !debouncedSearchQuery.trim() ||
+        isSearchingRef.current ||
+        isLocalOnly()
+      ) {
         setSuggestions([]);
         setShowSuggestions(false);
         return;
@@ -219,7 +227,7 @@ export function MusicSearchView({
       fetchPage(1, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchIntent, searchResults.length]);
+  }, [searchIntent, searchResults.length, localOnly]);
 
   /** 用户确认搜索后统一调用（回车／点击搜索建议），锁定建议弹窗并执行搜索 */
   const performSearch = (queryText?: string) => {
@@ -236,7 +244,7 @@ export function MusicSearchView({
     queryOverride?: string
   ) => {
     const query = queryOverride ?? searchQuery;
-    if (!query.trim() || searchLoading) return;
+    if (!query.trim() || searchLoading || isLocalOnly()) return;
 
     const version = ++versionRef.current;
 
@@ -344,9 +352,11 @@ export function MusicSearchView({
   }, [source]);
 
   /* ---------------- UI ---------------- */
+  if (localOnly) return <OfflineNotice />;
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="shrink-0 border-b border-border/40 p-3">
+      <div className="shrink-0 p-3">
         <div ref={wrapperRef} className="relative w-full">
           {/* 搜索框主体 */}
           <div className="relative flex h-11 items-center rounded-xl bg-muted/40 px-3 transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-ring focus-within:shadow-sm hover:bg-muted/60">

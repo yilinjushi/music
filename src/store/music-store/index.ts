@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import {
   persist,
-  createJSONStorage,
   type PersistStorage,
   type StateStorage,
 } from "zustand/middleware";
@@ -9,6 +8,7 @@ import { storeKey } from "../store-keys";
 import {
   createSanitizingStateStorage,
   idbStorage,
+  readPersistEnvelope,
 } from "@/lib/storage-adapter";
 import {
   containsSensitiveData,
@@ -259,7 +259,9 @@ const PERSISTED_STATE_KEYS = [
  * not re-scan every track in `queue`/`favorites`/`playlists` or produce a new
  * object that schedules unnecessary IndexedDB writes.
  */
-function createMemoizedPartialize(): (state: MusicState) => Partial<MusicState> {
+function createMemoizedPartialize(): (
+  state: MusicState
+) => Partial<MusicState> {
   let prevValues: unknown[] | null = null;
   let prevResult: Partial<MusicState> | null = null;
 
@@ -325,6 +327,37 @@ export function createMusicStateStorage(
     version: MUSIC_STORE_VERSION,
     sanitize: sanitizePersistedMusicState,
   });
+}
+
+/**
+ * Object storage for the music store. `partialize` hands over state that is
+ * already sanitized, so a write serializes it once instead of parsing and
+ * re-scanning every song after each track change. Reads stay untrusted: they
+ * are sanitized, and a contaminated copy is rewritten.
+ */
+export function createMusicPersistStorage(
+  baseStorage: StateStorage
+): PersistStorage<Partial<MusicState>> {
+  return {
+    getItem: async (name) => {
+      const raw = await baseStorage.getItem(name);
+      if (raw === null) return null;
+      const envelope = readPersistEnvelope(raw);
+      if (!envelope) {
+        await baseStorage.removeItem(name);
+        return null;
+      }
+      const value = {
+        state: sanitizePersistedMusicState(envelope.state),
+        version: MUSIC_STORE_VERSION,
+      };
+      const clean = JSON.stringify(value);
+      if (clean !== raw) await baseStorage.setItem(name, clean);
+      return value;
+    },
+    setItem: (name, value) => baseStorage.setItem(name, JSON.stringify(value)),
+    removeItem: (name) => baseStorage.removeItem(name),
+  };
 }
 
 const PERSIST_WRITE_DELAY_MS = 5_000;
@@ -431,7 +464,7 @@ export const useMusicStore = create<MusicState>()(
     {
       name: storeKey.MusicStore,
       storage: createThrottledPersistStorage(
-        createJSONStorage(() => createMusicStateStorage(idbStorage))
+        createMusicPersistStorage(idbStorage)
       ),
       version: MUSIC_STORE_VERSION,
       migrate: (persistedState) => sanitizePersistedMusicState(persistedState),

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MusicCover } from "./MusicCover";
 import { PlayerProgressBar } from "./PlayerProgressBar";
-import { MusicTrack } from "@/types/music";
 import {
   ChevronDown,
   Heart,
@@ -21,7 +20,9 @@ import {
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { switchTrack } from "@/lib/track-switch";
+import { useDelayedFlag } from "@/hooks/use-delayed-flag";
 import { useMounted } from "@/hooks/use-mounted";
+import { confirmClearQueue } from "@/lib/utils/clear-queue";
 import { usePlayerActions } from "@/hooks/usePlayerActions";
 import { PlayerQueueDrawer } from "./PlayerQueueDrawer";
 import {
@@ -29,7 +30,6 @@ import {
   type FullScreenBackgroundMode,
 } from "@/store/music-store";
 import { useShallow } from "zustand/react/shallow";
-import toast from "react-hot-toast";
 import { useCoverColors } from "@/hooks/useCoverColors";
 import { pickBestColor, createBackgroundColor } from "@/lib/utils/color";
 
@@ -73,7 +73,7 @@ const BackgroundLayer = memo(
         {/* 动态颜色层 */}
         <div
           className={cn(
-            "absolute inset-0 transition-opacity duration-1000 ease-in-out",
+            "absolute inset-0 transition-opacity duration-300",
             showThemeColor ? "opacity-100" : "opacity-0"
           )}
           style={dynamicStyle}
@@ -82,7 +82,7 @@ const BackgroundLayer = memo(
         {/* 封面遮罩层 */}
         <div
           className={cn(
-            "absolute inset-0 transition-opacity duration-1000",
+            "absolute inset-0 transition-opacity duration-300",
             showCoverMask ? "opacity-100" : "opacity-0"
           )}
         >
@@ -93,7 +93,7 @@ const BackgroundLayer = memo(
         {/* 兜底背景层 */}
         <div
           className={cn(
-            "absolute inset-0 transition-opacity duration-1000",
+            "absolute inset-0 transition-opacity duration-300",
             showThemeColor || showCoverMask ? "opacity-0" : "opacity-100"
           )}
         >
@@ -140,7 +140,6 @@ export function FullScreenPlayer({
     queue,
     currentIndex,
     setCurrentIndexAndPlay,
-    clearQueue,
     reshuffle,
     removeFromQueue,
     fullScreenBackgroundMode,
@@ -157,7 +156,6 @@ export function FullScreenPlayer({
       queue: state.queue,
       currentIndex: state.currentIndex,
       setCurrentIndexAndPlay: state.setCurrentIndexAndPlay,
-      clearQueue: state.clearQueue,
       reshuffle: state.reshuffle,
       removeFromQueue: state.removeFromQueue,
       fullScreenBackgroundMode: state.fullScreenBackgroundMode,
@@ -193,18 +191,7 @@ export function FullScreenPlayer({
     return dominant ? createBackgroundColor(dominant) : null;
   }, [swatches]);
 
-  const playTrack = (index: number) => setCurrentIndexAndPlay(index);
-
-  const handleClearQueue = () => {
-    if (confirm("确定要清空播放列表吗？")) {
-      clearQueue();
-      toast.success("播放列表已清空");
-    }
-  };
-
-  const handleRemoveFromQueue = (track: MusicTrack) => {
-    removeFromQueue(track);
-  };
+  const isSlowToLoad = useDelayedFlag(isPlaying && isLoading, 600);
 
   if (!isMounted) return null;
 
@@ -295,7 +282,7 @@ export function FullScreenPlayer({
       onTouchEnd={onSwipeEnd}
       onTouchCancel={onSwipeEnd}
       className={cn(
-        "fixed inset-0 z-50 transition-transform duration-500 ease-in-out flex flex-col",
+        "fixed inset-0 z-50 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] flex flex-col",
         isFullScreen ? "translate-y-0" : "translate-y-full"
       )}
     >
@@ -324,7 +311,7 @@ export function FullScreenPlayer({
       <div className="flex-1 flex flex-col items-center justify-center px-2 relative z-10 overflow-hidden">
         <div
           className={cn(
-            "relative aspect-square w-80 max-w-[80vw] overflow-hidden rounded-3xl transition-transform duration-500 ring-1 ring-white/5",
+            "relative aspect-square w-80 max-w-[80vw] overflow-hidden rounded-3xl transition-transform duration-200",
             isPlaying ? "scale-100" : "scale-[0.95]"
           )}
         >
@@ -420,12 +407,12 @@ export function FullScreenPlayer({
         </Button>
         <Button
           size="icon"
-          className="h-16 w-16 rounded-full bg-white text-black shadow-none hover:bg-white/90 active:scale-95 transition-all"
+          className="h-16 w-16 rounded-full bg-white text-black shadow-none hover:bg-white/90 active:scale-95 transition-transform"
           onClick={togglePlay}
-          disabled={isLoading}
-          aria-label={isLoading ? "正在加载" : isPlaying ? "暂停" : "播放"}
+          aria-label={isPlaying ? "暂停" : "播放"}
+          aria-busy={isSlowToLoad}
         >
-          {isLoading ? (
+          {isSlowToLoad ? (
             <Spinner className="size-7 text-black" />
           ) : isPlaying ? (
             <Pause className="size-7 fill-current" strokeWidth={0} />
@@ -445,12 +432,11 @@ export function FullScreenPlayer({
         <PlayerQueueDrawer
           queue={queue}
           currentIndex={currentIndex}
-          isPlaying={isPlaying}
           isShuffle={isShuffle}
-          onPlay={playTrack}
-          onClear={handleClearQueue}
+          onPlay={setCurrentIndexAndPlay}
+          onClear={confirmClearQueue}
           onReshuffle={reshuffle}
-          onRemove={handleRemoveFromQueue}
+          onRemove={removeFromQueue}
           trigger={
             <Button
               variant="ghost"

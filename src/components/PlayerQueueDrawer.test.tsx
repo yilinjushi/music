@@ -37,6 +37,9 @@ describe("PlayerQueueDrawer", () => {
     (
       globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
+    // jsdom has no layout: give the virtual list a height to fill.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(390);
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -73,7 +76,6 @@ describe("PlayerQueueDrawer", () => {
     const defaultProps: React.ComponentProps<typeof PlayerQueueDrawer> = {
       queue: tracks,
       currentIndex: 0,
-      isPlaying: true,
       isShuffle: false,
       onPlay: vi.fn(),
       onClear: vi.fn(),
@@ -113,6 +115,24 @@ describe("PlayerQueueDrawer", () => {
     click(secondTrack!);
 
     expect(props.onPlay).toHaveBeenCalledWith(1);
+  });
+
+  it("renders only the visible part of a long queue, at the current song", () => {
+    const queue = Array.from({ length: 1000 }, (_, index) => ({
+      ...tracks[0],
+      id: String(index),
+      name: `Song ${index}`,
+    }));
+    renderDrawer({ queue, currentIndex: 500 });
+
+    click(document.querySelector("button")!);
+
+    const rows = document.body.querySelectorAll('[aria-label^="播放 Song"]');
+    expect(rows.length).toBeGreaterThan(5);
+    expect(rows.length).toBeLessThan(40);
+    expect(
+      document.body.querySelector('[aria-label="播放 Song 500"]')
+    ).not.toBeNull();
   });
 
   it("removes one queued track without playing it", () => {

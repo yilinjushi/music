@@ -14,14 +14,24 @@ export interface HomeListSnapshot<T> {
   tracks: MusicTrack[];
 }
 
+/** Last parsed list: the same stored text always yields the same objects. */
+let parsed: { raw: string; value: unknown } | null = null;
+
 export function readHomeList<T>(id: string): HomeListSnapshot<T> | null {
   try {
     const raw = localStorage.getItem(PREFIX + id);
     if (!raw) return null;
+    if (parsed?.raw === raw) return parsed.value as HomeListSnapshot<T>;
     const value = JSON.parse(raw) as HomeListSnapshot<T>;
-    return value?.detail && Array.isArray(value.tracks) && value.tracks.length
-      ? value
-      : null;
+    if (
+      !value?.detail ||
+      !Array.isArray(value.tracks) ||
+      !value.tracks.length
+    ) {
+      return null;
+    }
+    parsed = { raw, value };
+    return value;
   } catch {
     return null;
   }
@@ -29,7 +39,9 @@ export function readHomeList<T>(id: string): HomeListSnapshot<T> | null {
 
 export function writeHomeList<T>(id: string, value: HomeListSnapshot<T>): void {
   try {
-    localStorage.setItem(PREFIX + id, JSON.stringify(value));
+    const raw = JSON.stringify(value);
+    localStorage.setItem(PREFIX + id, raw);
+    parsed = { raw, value };
   } catch {
     // Storage full or unavailable: the cache is only an optimisation.
   }
@@ -54,6 +66,7 @@ export function reuseCompleteHomeList<
 }
 
 export function clearHomeList(): void {
+  parsed = null;
   try {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith(PREFIX)) localStorage.removeItem(key);

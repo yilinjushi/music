@@ -27,13 +27,14 @@ export function useDetailPage<T>(
   }>,
   deps: unknown[],
   /** Already-known data to show at once; the fetch then refreshes it silently. */
-  initial?: { detail: T; tracks: MusicTrack[] } | null
+  readInitial?: () => { detail: T; tracks: MusicTrack[] } | null
 ): UseDetailPageResult<T> {
-  const [state, setState] = useState<DetailPageState<T>>(() =>
-    initial
+  const [state, setState] = useState<DetailPageState<T>>(() => {
+    const initial = readInitial?.();
+    return initial
       ? { loading: false, error: false, ...initial }
-      : { loading: true, error: false, detail: null, tracks: [] }
-  );
+      : { loading: true, error: false, detail: null, tracks: [] };
+  });
   const [retryCount, setRetryCount] = useState(0);
   const fetchFnRef = useRef(fetchFn);
   fetchFnRef.current = fetchFn;

@@ -146,7 +146,6 @@ export function FavoritesView({
           }
           currentTrackKey={currentTrackKey}
           isPlaying={isPlaying}
-          playlistId="favorites"
           onReorder={!searchQuery.trim() ? onReorder : undefined}
           onRemove={handleRemove}
           onBatchRemove={handleBatchRemove}

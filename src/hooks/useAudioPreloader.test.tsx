@@ -16,7 +16,10 @@ const resolver = vi.hoisted(() => ({
   resolveTrackUrl: vi.fn(),
 }));
 
-const offline = vi.hoisted(() => ({ stored: new Set<string>() }));
+const offline = vi.hoisted(() => ({
+  stored: new Set<string>(),
+  storeNext: vi.fn(async (..._args: unknown[]) => {}),
+}));
 
 vi.mock("@/lib/audio-resolver", () => resolver);
 
@@ -26,6 +29,7 @@ vi.mock("@/lib/offline-audio", () => ({
   peekOfflineAudioUrl: (track: { id: string }) =>
     offline.stored.has(track.id) ? `blob:${track.id}` : null,
   pinPlayingAudioUrl: vi.fn(),
+  storeNextOfflineAudio: offline.storeNext,
 }));
 
 vi.mock("@/lib/storage-adapter", () => ({
@@ -134,6 +138,24 @@ describe("useAudioPreloader", () => {
       );
     });
     expect(fetch).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  it("stores the next song ahead, and cancels when the queue moves on", async () => {
+    resolver.resolveTrackUrl.mockResolvedValue({ url: "/next" });
+    offline.storeNext.mockReturnValueOnce(new Promise(() => {}));
+    const { audio, cleanup } = setup();
+
+    audio.dispatchEvent(new Event("timeupdate"));
+    await vi.waitFor(() => expect(offline.storeNext).toHaveBeenCalled());
+
+    // The next song is usable at once, before its download completes.
+    expect(isNextReady(useMusicStore.getState())).toBe(true);
+    const [track, url, signal] = offline.storeNext.mock.calls[0];
+    expect(track).toMatchObject({ id: "next" });
+    expect(url).toBe("/next");
+    act(() => useMusicStore.setState({ currentIndex: 1 }));
+    expect((signal as AbortSignal).aborted).toBe(true);
     cleanup();
   });
 

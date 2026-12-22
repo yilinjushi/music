@@ -5,17 +5,33 @@
 const COVER_CACHE = "cover-images-v1";
 const MAX_LIVE_BLOB_URLS = 4;
 
+/** Least recently used first. */
 const liveBlobUrls = new Map<string, string>();
+let playingCoverUrl: string | null = null;
 const storing = new Set<string>();
 
 function isCacheable(url: string): boolean {
   return typeof caches !== "undefined" && url.startsWith("https://");
 }
 
+/** The cover on the player and lock screen; its blob must not be revoked. */
+export function pinPlayingCover(url: string | null): void {
+  playingCoverUrl = url;
+}
+
+/** Synchronously: the blob: URL of a cover that was loaded before. */
+export function peekStoredCoverUrl(url: string): string | null {
+  const blobUrl = liveBlobUrls.get(url);
+  if (!blobUrl) return null;
+  liveBlobUrls.delete(url);
+  liveBlobUrls.set(url, blobUrl);
+  return blobUrl;
+}
+
 /** A blob: URL for a cover already stored on the phone, else null. */
 export async function getStoredCoverUrl(url: string): Promise<string | null> {
   if (!isCacheable(url)) return null;
-  const existing = liveBlobUrls.get(url);
+  const existing = peekStoredCoverUrl(url);
   if (existing) return existing;
   try {
     const cache = await caches.open(COVER_CACHE);
@@ -23,12 +39,16 @@ export async function getStoredCoverUrl(url: string): Promise<string | null> {
     if (!response) return null;
     const blob = await response.blob();
     if (blob.size === 0) return null;
+    // Another caller may have loaded the same cover in the meantime.
+    const loaded = peekStoredCoverUrl(url);
+    if (loaded) return loaded;
     const blobUrl = URL.createObjectURL(blob);
     liveBlobUrls.set(url, blobUrl);
-    while (liveBlobUrls.size > MAX_LIVE_BLOB_URLS) {
-      const [oldKey, oldUrl] = liveBlobUrls.entries().next().value!;
-      liveBlobUrls.delete(oldKey);
-      URL.revokeObjectURL(oldUrl);
+    for (const [key, live] of liveBlobUrls) {
+      if (liveBlobUrls.size <= MAX_LIVE_BLOB_URLS) break;
+      if (key === url || live === playingCoverUrl) continue;
+      liveBlobUrls.delete(key);
+      URL.revokeObjectURL(live);
     }
     return blobUrl;
   } catch {
@@ -37,7 +57,7 @@ export async function getStoredCoverUrl(url: string): Promise<string | null> {
 }
 
 /** NetEase's image CDN can resize; a phone-sized copy is plenty. */
-function downloadUrl(url: string): string {
+export function phoneSizedCoverUrl(url: string): string {
   try {
     const parsed = new URL(url);
     if (parsed.hostname.endsWith(".music.126.net") && !parsed.search) {
@@ -78,7 +98,7 @@ export async function storeCover(url: string): Promise<void> {
   try {
     const cache = await caches.open(COVER_CACHE);
     if (await cache.match(url)) return;
-    const response = await fetch(downloadUrl(url), { mode: "cors" });
+    const response = await fetch(phoneSizedCoverUrl(url), { mode: "cors" });
     if (response.status === 200) await cache.put(url, response);
   } catch {
     // CDN without CORS, quota full, etc.: covers are optional.

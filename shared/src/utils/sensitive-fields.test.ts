@@ -16,6 +16,26 @@ function encodeTimes(value: string, passes: number): string {
 
 describe("canonical sensitive field policy", () => {
   it.each([
+    "token:abc",
+    "a=1;sig=2",
+    "Bearer abcdefgh1234.5678",
+    "Token\tabcdefghijklmnop1",
+    `${btoa('{"alg":"none"}').replace(/=/g, "")}.${btoa('{"a":1}').replace(/=/g, "")}.abcdefghijklmnop1`,
+    "token%3Dabc",
+    "token%253Dabc",
+    "Token+abcdefghijklmnop1",
+  ])("the quick rejection keeps detecting %s", (value) => {
+    expect(containsCanonicalSensitiveAssignment(value)).toBe(true);
+  });
+
+  it("answers repeated field names consistently", () => {
+    for (let round = 0; round < 2; round += 1) {
+      expect(isCanonicalSensitiveFieldName("X-Auth-Token")).toBe(true);
+      expect(isCanonicalSensitiveFieldName("artist")).toBe(false);
+    }
+  });
+
+  it.each([
     "api_token",
     "secret",
     "X-Request-Key",

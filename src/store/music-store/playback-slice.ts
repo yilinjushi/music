@@ -299,7 +299,12 @@ export const createPlaybackSlice: StateCreator<
         toastUtils.error("所选歌曲包含不安全或无效的数据");
         return {};
       }
-      tracks = sanitizedTracks;
+      // The same songs again: keep the array, so nothing downstream re-runs.
+      const sameQueue =
+        !s.isShuffle &&
+        s.queue.length === sanitizedTracks.length &&
+        s.queue.every((track, index) => track === sanitizedTracks[index]);
+      tracks = sameQueue ? s.queue : sanitizedTracks;
       startIdx = Math.max(0, sanitizedStartIndex);
       if (!tracks.length)
         return {

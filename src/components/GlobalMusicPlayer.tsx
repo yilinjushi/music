@@ -2,6 +2,7 @@
 
 import { useRef, useEffect } from "react";
 import { useMusicStore } from "@/store/music-store";
+import { pinPlayingCover } from "@/lib/cover-cache";
 import { useMusicCover } from "@/hooks/useMusicCover";
 import { useAudioElement } from "@/hooks/useAudioElement";
 import { useSeekHandler } from "@/hooks/useSeekHandler";
@@ -19,6 +20,7 @@ export function GlobalMusicPlayer() {
   const coverUrl = useMusicCover(currentTrack);
 
   useEffect(() => {
+    pinPlayingCover(coverUrl);
     setCoverUrl(coverUrl);
   }, [coverUrl, setCoverUrl]);
 

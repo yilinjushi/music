@@ -1,5 +1,4 @@
 import { useMusicStore } from "@/store/music-store";
-import { useShallow } from "zustand/react/shallow";
 import { MusicTrack } from "@/types/music";
 import { useCallback } from "react";
 import {
@@ -23,22 +22,12 @@ export function getPlayAllStartIndex(
 }
 
 export function usePlayHelper() {
-  const { playContext, togglePlay, queue, currentIndex, isShuffle } =
-    useMusicStore(
-      useShallow((state) => ({
-        playContext: state.playContext,
-        togglePlay: state.togglePlay,
-        queue: state.queue,
-        currentIndex: state.currentIndex,
-        isShuffle: state.isShuffle,
-      }))
-    );
-
-  const currentTrack = queue[currentIndex] || null;
-
+  // Reads the store when used, so callers do not re-render on track changes.
   const handlePlay = useCallback(
     (track: MusicTrack, list: MusicTrack[], contextId?: string) => {
-      if (isSameTrackIdentity(currentTrack, track)) {
+      const { queue, currentIndex, playContext, togglePlay } =
+        useMusicStore.getState();
+      if (isSameTrackIdentity(queue[currentIndex], track)) {
         togglePlay();
         return;
       }
@@ -48,22 +37,20 @@ export function usePlayHelper() {
 
       playContext(list, index, contextId);
     },
-    [currentTrack, playContext, togglePlay]
+    []
   );
 
   /**
    * 播放全部歌曲
    * 根据 isShuffle 状态决定从第一首还是随机一首开始播放
    */
-  const playAll = useCallback(
-    (tracks: MusicTrack[], contextId?: string) => {
-      if (tracks.length === 0) return;
+  const playAll = useCallback((tracks: MusicTrack[], contextId?: string) => {
+    if (tracks.length === 0) return;
 
-      const startIndex = getPlayAllStartIndex(tracks.length, isShuffle);
-      playContext(tracks, startIndex, contextId);
-    },
-    [isShuffle, playContext]
-  );
+    const { isShuffle, playContext } = useMusicStore.getState();
+    const startIndex = getPlayAllStartIndex(tracks.length, isShuffle);
+    playContext(tracks, startIndex, contextId);
+  }, []);
 
   return { handlePlay, playAll };
 }

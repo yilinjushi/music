@@ -181,27 +181,26 @@ export function PlayerProgressBar({
         }
         aria-valuetext={`${formatMediaTime(currentTime)} / ${formatMediaTime(duration)}`}
       >
-        <div className="relative w-full h-1.5 group-hover:h-2 transition-all rounded-full bg-white/20">
+        <div className="relative w-full h-1 rounded-full bg-white/20">
           <div
-            className="absolute inset-y-0 left-0 bg-white rounded-full flex items-center justify-end shadow-[0_0_10px_rgba(255,255,255,0.3)]"
+            className="absolute inset-y-0 left-0 bg-white rounded-full flex items-center justify-end"
             style={{ width: `${displayProgress}%` }}
           >
             {/* 拖拽/悬停时显示的小圆点指示器 */}
             <div
               className={cn(
-                "w-3 h-3 bg-white rounded-full shadow-md translate-x-1.5 transition-opacity duration-200",
-                isDragging
-                  ? "opacity-100 scale-110"
-                  : "opacity-0 group-hover:opacity-100"
+                "h-3 w-3 shrink-0 translate-x-1.5 rounded-full bg-white transition-transform duration-200",
+                isDragging && "scale-150"
               )}
             />
           </div>
         </div>
       </div>
-      <div className="relative flex justify-between text-base text-white/70 font-medium mt-1.5 px-0.5 tracking-wider">
+      <div className="relative flex justify-between -mt-2 text-xs font-medium tabular-nums text-white/60">
         <span
           className={cn(
-            "flex min-h-11 min-w-11 items-center gap-0.5",
+            "flex min-w-11 items-center gap-0.5",
+            onLeftTimeClick && "min-h-11",
             onLeftTimeClick &&
               "cursor-pointer hover:text-white transition-colors"
           )}
@@ -232,7 +231,8 @@ export function PlayerProgressBar({
         )}
         <span
           className={cn(
-            "flex min-h-11 min-w-11 items-center justify-end",
+            "flex min-w-11 items-center justify-end",
+            onRightTimeClick && "min-h-11",
             onRightTimeClick &&
               "cursor-pointer hover:text-white transition-colors"
           )}

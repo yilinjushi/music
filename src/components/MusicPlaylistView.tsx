@@ -301,7 +301,6 @@ export function MusicPlaylistView({
           onPlay={(track) =>
             onPlay(track, findTrackIdentityIndex(tracks, track))
           }
-          playlistId={playlistId}
           currentTrackKey={currentTrackKey}
           isPlaying={isPlaying}
           onRemove={onRemove}

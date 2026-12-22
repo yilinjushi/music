@@ -8,14 +8,11 @@ import {
 } from "@/lib/utils/track-identity";
 
 export function usePlayContextHandler(list: MusicTrack[], contextId: string) {
-  const togglePlay = useMusicStore((s) => s.togglePlay);
-  const playContext = useMusicStore((s) => s.playContext);
-  const currentTrack = useMusicStore((s) => s.queue[s.currentIndex]);
-  const isShuffle = useMusicStore((s) => s.isShuffle);
-
   return useCallback(
     (track: MusicTrack | null, index?: number) => {
-      if (track && isSameTrackIdentity(track, currentTrack)) {
+      const { queue, currentIndex, isShuffle, playContext, togglePlay } =
+        useMusicStore.getState();
+      if (track && isSameTrackIdentity(track, queue[currentIndex])) {
         togglePlay();
         return;
       }
@@ -27,6 +24,6 @@ export function usePlayContextHandler(list: MusicTrack[], contextId: string) {
       if (idx < 0) return;
       playContext(list, Math.max(0, idx), contextId);
     },
-    [contextId, list, togglePlay, playContext, currentTrack, isShuffle]
+    [contextId, list]
   );
 }

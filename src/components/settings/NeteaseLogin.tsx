@@ -40,6 +40,7 @@ import toast from "react-hot-toast";
 
 const OWNER_ONLY_MESSAGE = "此应用仅限本人使用";
 import { QRCodeCanvas } from "qrcode.react";
+import { canUseNetwork } from "@/lib/network-policy";
 import { useNeteaseStore } from "@/store/netease-store";
 import { clearMarketSession } from "@/store/session/market-session";
 import { saveQrCanvasAsPng } from "@/lib/netease/qr-download";
@@ -253,6 +254,8 @@ export function NeteaseLogin({ autoOpen = false }: NeteaseLoginProps) {
   }, [beginOperation, fetchQrCode]);
 
   useEffect(() => {
+    // Offline mode or no connection: keep the known account, ask nothing.
+    if (useNeteaseStore.getState().authenticated && !canUseNetwork()) return;
     const owner = beginOperation();
     void getNeteaseSession(owner.controller.signal)
       .then((profile) => {
@@ -272,6 +275,9 @@ export function NeteaseLogin({ autoOpen = false }: NeteaseLoginProps) {
           isOwner(owner) &&
           !(error instanceof Error && error.name === "AbortError")
         ) {
+          // An expired login (401) was already cleared by the request layer;
+          // a weak signal is no reason to log out.
+          if (useNeteaseStore.getState().authenticated) return;
           clearSession();
           if (autoOpen) {
             setLoginMode("qr");

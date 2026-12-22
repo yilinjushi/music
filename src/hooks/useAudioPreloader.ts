@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import { getCachedPlayableUrlSync } from "@/lib/audio-prestart";
 import { resolveTrackUrl } from "@/lib/audio-resolver";
+import { getStoredCoverUrl } from "@/lib/cover-cache";
+import { storeNextOfflineAudio } from "@/lib/offline-audio";
+import { forceHttps } from "@shared/utils/url";
 import { logger } from "@/lib/logger";
 import { canUseNetwork, subscribeLocalOnly } from "@/lib/network-policy";
 import {
@@ -12,6 +15,7 @@ import {
   wrapIndex,
 } from "@/lib/track-switch";
 import { useMusicStore, type MusicState } from "@/store/music-store";
+import type { MusicTrack } from "@/types/music";
 
 /** 临近结束时的兜底重试：剩余秒数 */
 const RETRY_THRESHOLD_SECONDS = 20;
@@ -22,6 +26,12 @@ const EARLY_PRELOAD_DELAY_MS = 2000;
 /** 失败后的退避与上限：弱网下反复请求会让蜂窝模块一直工作、手机发热 */
 const RETRY_BACKOFF_MS = 5000;
 const MAX_ATTEMPTS = 3;
+
+/** Load the next cover too, so the picture changes together with the song. */
+async function warmCover(track: MusicTrack): Promise<void> {
+  if (canUseNetwork() || !track.pic_id?.startsWith("http")) return;
+  await getStoredCoverUrl(forceHttps(track.pic_id));
+}
 
 /**
  * 提前选定并准备好下一首，让 `ended` 能同步起播（锁屏后页面一旦空闲就会被挂起）。
@@ -66,6 +76,7 @@ export function useAudioPreloader(
       inFlight = controller;
       attempts += 1;
       let nextIndex: number | null = null;
+      let nextUrl = "";
       try {
         if (canUseNetwork()) {
           const index = wrapIndex(currentIndex + 1, queue.length);
@@ -73,14 +84,14 @@ export function useAudioPreloader(
           if (track.source === "local") {
             nextIndex = index;
           } else {
-            // Warms the session URL cache (or the offline blob map). Never
-            // prefetch raw audio bytes here.
+            // Warms the session URL cache (or the offline blob map).
             const { url } = await resolveTrackUrl(
               track,
               parseInt(quality, 10) || 192,
               controller.signal
             );
             if (url) nextIndex = index;
+            nextUrl = url;
           }
         } else {
           nextIndex = await findStoredIndex(
@@ -101,11 +112,19 @@ export function useAudioPreloader(
       }
       // reset() aborts this whenever the queue position or mode changes.
       if (controller.signal.aborted) return;
-      inFlight = null;
       if (nextIndex !== null) {
         setPreparedNext(position, nextIndex);
+        const next = queue[nextIndex];
+        void warmCover(next);
+        // A URL alone still means waiting for the network when the song ends.
+        // Bring the one next song onto the phone now; it is the same download
+        // the player would do, only earlier. `inFlight` stays set so reset()
+        // cancels it when the queue moves on.
+        await storeNextOfflineAudio(next, nextUrl, controller.signal);
+        if (inFlight === controller) inFlight = null;
         return;
       }
+      inFlight = null;
       retryAt = Date.now() + RETRY_BACKOFF_MS * attempts;
       await prepareFallback(position);
     };

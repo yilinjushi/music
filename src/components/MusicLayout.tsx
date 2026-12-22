@@ -50,7 +50,7 @@ export function MusicLayout({
       {!hidePlayer && (
         <div
           className={cn(
-            "flex-none z-50 absolute left-0 right-0 transition-all duration-300",
+            "flex-none z-50 absolute left-0 right-0",
             isTab ? "bottom-(--tab-bar-safe-height)" : "bottom-0"
           )}
         >
