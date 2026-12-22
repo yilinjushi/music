@@ -18,18 +18,29 @@ type QueuePosition = Pick<MusicState, "queue" | "currentIndex" | "quality">;
  * by useAudioPreloader. `ended` must start the next song synchronously or a
  * locked phone suspends the page, so nothing can be looked up at that point.
  */
-let preparedNext: (QueuePosition & { nextIndex: number }) | null = null;
+let preparedNext:
+  (QueuePosition & { nextIndex: number; fallback: boolean }) | null = null;
 
+/**
+ * `fallback`: a stored song that stands in while the real next song cannot be
+ * resolved (weak signal). It is replaced as soon as that succeeds.
+ */
 export function setPreparedNext(
   position: QueuePosition,
-  nextIndex: number
+  nextIndex: number,
+  fallback = false
 ): void {
   const { queue, currentIndex, quality } = position;
-  preparedNext = { queue, currentIndex, quality, nextIndex };
+  preparedNext = { queue, currentIndex, quality, nextIndex, fallback };
 }
 
 export function clearPreparedNext(): void {
   preparedNext = null;
+}
+
+/** Whether the prepared song for this position is final, not a fallback. */
+export function isNextReady(position: QueuePosition): boolean {
+  return getPreparedNextIndex(position) !== null && !preparedNext?.fallback;
 }
 
 /** Index prepared for exactly this queue position, else null. */
@@ -107,8 +118,17 @@ export function switchTrack(
     useMusicStore.getState().setCurrentIndexAndPlay(index);
   };
 
-  const prepared = direction === 1 ? getPreparedNextIndex(state) : null;
-  if (prepared !== null) return commit(prepared, "prepared");
+  // With the app on screen a manual "next" always means the real neighbour;
+  // the fallback only matters when nothing but an instant start will survive.
+  const mayUseFallback =
+    reason === "ended" || document.visibilityState === "hidden";
+  const prepared =
+    direction === 1 && (isNextReady(state) || mayUseFallback)
+      ? getPreparedNextIndex(state)
+      : null;
+  if (prepared !== null) {
+    return commit(prepared, isNextReady(state) ? "prepared" : "fallback");
+  }
   if (
     canUseNetwork() ||
     queue[neighbour].source === "local" ||

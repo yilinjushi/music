@@ -7,10 +7,11 @@ import {
   clearPreparedNext,
   findStoredIndex,
   getPreparedNextIndex,
+  isNextReady,
   setPreparedNext,
   wrapIndex,
 } from "@/lib/track-switch";
-import { useMusicStore } from "@/store/music-store";
+import { useMusicStore, type MusicState } from "@/store/music-store";
 
 /** 临近结束时的兜底重试：剩余秒数 */
 const RETRY_THRESHOLD_SECONDS = 20;
@@ -57,7 +58,7 @@ export function useAudioPreloader(
       const position = useMusicStore.getState();
       const { isPlaying, queue, currentIndex, quality } = position;
       if (!isPlaying || queue.length <= 1) return;
-      if (getPreparedNextIndex(position) !== null) return;
+      if (isNextReady(position)) return;
       // One request at a time: restarting a slow one means it never finishes.
       if (inFlight || attempts >= MAX_ATTEMPTS || Date.now() < retryAt) return;
 
@@ -101,11 +102,29 @@ export function useAudioPreloader(
       // reset() aborts this whenever the queue position or mode changes.
       if (controller.signal.aborted) return;
       inFlight = null;
-      if (nextIndex === null) {
-        retryAt = Date.now() + RETRY_BACKOFF_MS * attempts;
+      if (nextIndex !== null) {
+        setPreparedNext(position, nextIndex);
         return;
       }
-      setPreparedNext(position, nextIndex);
+      retryAt = Date.now() + RETRY_BACKOFF_MS * attempts;
+      await prepareFallback(position);
+    };
+
+    // Weak signal: "online" but requests fail. Have a song from the phone
+    // ready in case the real next one cannot be resolved before the end.
+    const prepareFallback = async (position: MusicState) => {
+      if (getPreparedNextIndex(position) !== null) return;
+      const { queue, currentIndex } = position;
+      const index = await findStoredIndex(queue, currentIndex, 1);
+      const latest = useMusicStore.getState();
+      const moved =
+        latest.queue !== queue ||
+        latest.currentIndex !== currentIndex ||
+        latest.quality !== position.quality;
+      if (index === null || moved) return;
+      if (getPreparedNextIndex(latest) === null) {
+        setPreparedNext(position, index, true);
+      }
     };
 
     const scheduleEarly = () => {
@@ -117,7 +136,7 @@ export function useAudioPreloader(
     };
 
     const onPlaying = () => {
-      if (getPreparedNextIndex(useMusicStore.getState()) === null) {
+      if (!isNextReady(useMusicStore.getState())) {
         scheduleEarly();
       }
     };
@@ -134,6 +153,7 @@ export function useAudioPreloader(
     const onConnectivityChange = () => {
       const state = useMusicStore.getState();
       const prepared = getPreparedNextIndex(state);
+      let keep: number | null = null;
       if (prepared !== null) {
         const track = state.queue[prepared];
         const usable =
@@ -141,9 +161,17 @@ export function useAudioPreloader(
           getCachedPlayableUrlSync(track, state.quality) !== null;
         const isNeighbour =
           prepared === wrapIndex(state.currentIndex + 1, state.queue.length);
-        if (usable && (isNeighbour || !canUseNetwork())) return;
+        if (usable && (isNeighbour || !canUseNetwork())) {
+          setPreparedNext(state, prepared);
+          return;
+        }
+        if (usable) keep = prepared;
       }
+      // A flickering signal must not bypass the retry back-off.
+      const pausedUntil = canUseNetwork() ? retryAt : 0;
       reset();
+      retryAt = pausedUntil;
+      if (keep !== null) setPreparedNext(state, keep, true);
       void prepare();
     };
 

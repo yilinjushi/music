@@ -100,4 +100,19 @@ describe("switchTrack", () => {
     switchTrack(makeAudio(), "next");
     expect(index()).toBe(1);
   });
+
+  it("uses the weak-signal fallback when a song ends but not for a visible skip", () => {
+    setManualLocalOnly(false);
+    offline.warm.add("3");
+    setPreparedNext(useMusicStore.getState(), 2, true);
+    const audio = makeAudio();
+    switchTrack(audio, "ended");
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(index()).toBe(2);
+
+    useMusicStore.setState({ currentIndex: 0 });
+    setPreparedNext(useMusicStore.getState(), 2, true);
+    switchTrack(makeAudio(), "next");
+    expect(index()).toBe(1);
+  });
 });

@@ -5,7 +5,12 @@ import type { MusicTrack } from "@/types/music";
 import { useMusicStore } from "@/store/music-store";
 import { useAudioPreloader } from "./useAudioPreloader";
 import { setManualLocalOnly } from "@/lib/network-policy";
-import { clearPreparedNext, getPreparedNextIndex } from "@/lib/track-switch";
+import {
+  clearPreparedNext,
+  getPreparedNextIndex,
+  isNextReady,
+  setPreparedNext,
+} from "@/lib/track-switch";
 
 const resolver = vi.hoisted(() => ({
   resolveTrackUrl: vi.fn(),
@@ -247,6 +252,40 @@ describe("useAudioPreloader", () => {
     await vi.waitFor(() => expect(prepared()).toBe(1));
     act(() => setManualLocalOnly(true));
     await vi.waitFor(() => expect(prepared()).toBe(2));
+    cleanup();
+  });
+
+  it("falls back to a stored song when online requests fail, then upgrades", async () => {
+    resolver.resolveTrackUrl.mockRejectedValueOnce(new Error("weak signal"));
+    useMusicStore.setState({
+      queue: ["current", "next", "stored"].map(makeTrack),
+    });
+    offline.stored.add("stored");
+    const { audio, cleanup } = setup();
+    audio.dispatchEvent(new Event("timeupdate"));
+    await vi.waitFor(() => expect(prepared()).toBe(2));
+    expect(isNextReady(useMusicStore.getState())).toBe(false);
+
+    resolver.resolveTrackUrl.mockResolvedValue({ url: "https://a.test/n.mp3" });
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    audio.dispatchEvent(new Event("timeupdate"));
+    await vi.waitFor(() => expect(prepared()).toBe(1));
+    now.mockRestore();
+    expect(isNextReady(useMusicStore.getState())).toBe(true);
+    cleanup();
+  });
+
+  it("keeps the stored song while a request after reconnecting hangs", async () => {
+    resolver.resolveTrackUrl.mockReturnValue(new Promise(() => {}));
+    useMusicStore.setState({
+      queue: ["current", "next", "stored"].map(makeTrack),
+    });
+    offline.stored.add("stored");
+    const { cleanup } = setup();
+    setPreparedNext(useMusicStore.getState(), 2);
+    window.dispatchEvent(new Event("online"));
+    expect(resolver.resolveTrackUrl).toHaveBeenCalledTimes(1);
+    expect(prepared()).toBe(2);
     cleanup();
   });
 });

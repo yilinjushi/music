@@ -1,3 +1,4 @@
+import { setManualLocalOnly } from "@/lib/network-policy";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "react-hot-toast";
 import type { MusicSource, MusicTrack } from "@/types/music";
@@ -861,5 +862,26 @@ describe("handleAutoMatch", () => {
 
     expect(useMusicStore.getState().queue).toEqual([trackA, trackB]);
     expect(deleteCache).not.toHaveBeenCalled();
+  });
+
+  it("does not search or replace a stored song in offline mode", async () => {
+    const track = createTrack("a", "netease", "晴天");
+    useMusicStore.setState({ queue: [track], currentIndex: 0 });
+    const search = vi.fn();
+    vi.mocked(MusicProviderFactory.getProvider).mockReturnValue({
+      source: "joox",
+      search,
+      getUrl: vi.fn(),
+      getPic: vi.fn(),
+      getLyric: vi.fn(),
+    });
+    setManualLocalOnly(true);
+    try {
+      await expect(handleAutoMatch(track)).resolves.toBe(false);
+    } finally {
+      setManualLocalOnly(false);
+    }
+    expect(search).not.toHaveBeenCalled();
+    expect(useMusicStore.getState().queue).toEqual([track]);
   });
 });

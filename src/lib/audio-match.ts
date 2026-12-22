@@ -15,6 +15,7 @@ import {
   normalizeText,
 } from "./utils/music-key";
 import { logger } from "@/lib/logger";
+import { canUseNetwork } from "@/lib/network-policy";
 import { useUrlCacheStore, buildUrlCacheKey } from "@/store/url-cache-store";
 import {
   trackMatchesIdentity,
@@ -369,6 +370,9 @@ export async function handleAutoMatch(
     return false;
   }
   const isManual = targetSource !== undefined;
+  // Offline mode: never search the network, and never swap a song stored on
+  // the phone for a source that cannot play offline.
+  if (!isManual && !canUseNetwork()) return false;
   const initialState = useMusicStore.getState();
   const owners = captureMatchOwners(initialState, track, isManual, pagePath);
   if (!owners) return false;
