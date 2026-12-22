@@ -6,7 +6,7 @@ import toast from "react-hot-toast";
 import { logger } from "@/lib/logger";
 import { syncMediaSessionPosition } from "@/lib/media-session";
 import { getTrackIdentityKey } from "@/lib/utils/track-identity";
-import { prestartCachedTrackSync } from "@/lib/audio-prestart";
+import { switchTrack } from "@/lib/track-switch";
 
 const PAUSE_CONFIRM_DELAY_MS = 200;
 const MAX_AUTO_MATCH_PER_TRACK = 3;
@@ -146,21 +146,11 @@ export function useAudioEventHandlers(
           audio.currentTime = 0;
           audio.play().catch(() => state.setIsPlaying(false));
         } else if (state.queue.length) {
-          const nextIndex = (state.currentIndex + 1) % state.queue.length;
-          // Synchronously start the preloaded next track inside `ended` so
-          // mobile browsers keep the background audio session alive with the
-          // screen off instead of suspending during React's async effect turn.
-          if (
-            prestartCachedTrackSync(
-              audio,
-              state.queue[nextIndex],
-              state.quality,
-              state.playbackSpeed
-            )
-          ) {
+          // Starts the prepared song inside `ended`, so mobile browsers keep
+          // the background audio session alive with the screen off.
+          switchTrack(audio, "ended", () => {
             isSwitchingTrackRef.current = true;
-          }
-          state.setCurrentIndexAndPlay(nextIndex);
+          });
         }
       },
 

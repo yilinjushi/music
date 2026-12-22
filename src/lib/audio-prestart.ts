@@ -1,4 +1,4 @@
-import { peekOfflineAudioUrl } from "@/lib/offline-audio";
+import { peekOfflineAudioUrl, pinPlayingAudioUrl } from "@/lib/offline-audio";
 import { canUseNetwork } from "@/lib/network-policy";
 import { normalizeAudioUrlForPlayback } from "@/lib/utils/audio-url";
 import { normalizeTrackUrlId } from "@/lib/utils/track-identity";
@@ -16,7 +16,10 @@ export interface PrestartedTrackHandle {
   playPromise: Promise<void>;
 }
 
-const prestartedHandles = new WeakMap<HTMLAudioElement, PrestartedTrackHandle>();
+const prestartedHandles = new WeakMap<
+  HTMLAudioElement,
+  PrestartedTrackHandle
+>();
 
 /**
  * Synchronously look up an already-resolved playable URL for a track.
@@ -71,6 +74,7 @@ export function prestartCachedTrackSync(
   if (audio.src !== absoluteUrl) {
     audio.src = cached.url;
   }
+  pinPlayingAudioUrl(cached.url);
   audio.playbackRate = playbackSpeed;
   audio.load();
   const playPromise = Promise.resolve(audio.play());

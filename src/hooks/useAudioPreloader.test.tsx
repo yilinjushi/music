@@ -4,12 +4,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicTrack } from "@/types/music";
 import { useMusicStore } from "@/store/music-store";
 import { useAudioPreloader } from "./useAudioPreloader";
+import { setManualLocalOnly } from "@/lib/network-policy";
+import { clearPreparedNext, getPreparedNextIndex } from "@/lib/track-switch";
 
 const resolver = vi.hoisted(() => ({
   resolveTrackUrl: vi.fn(),
 }));
 
+const offline = vi.hoisted(() => ({ stored: new Set<string>() }));
+
 vi.mock("@/lib/audio-resolver", () => resolver);
+
+vi.mock("@/lib/offline-audio", () => ({
+  getOfflineAudioUrl: async (track: { id: string }) =>
+    offline.stored.has(track.id) ? `blob:${track.id}` : null,
+  peekOfflineAudioUrl: (track: { id: string }) =>
+    offline.stored.has(track.id) ? `blob:${track.id}` : null,
+  pinPlayingAudioUrl: vi.fn(),
+}));
 
 vi.mock("@/lib/storage-adapter", () => ({
   idbStorage: {
@@ -63,6 +75,9 @@ describe("useAudioPreloader", () => {
   });
 
   afterEach(() => {
+    offline.stored.clear();
+    clearPreparedNext();
+    setManualLocalOnly(false);
     vi.unstubAllGlobals();
   });
 
@@ -169,5 +184,69 @@ describe("useAudioPreloader", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const prepared = () => getPreparedNextIndex(useMusicStore.getState());
+
+  it("never restarts a slow request", async () => {
+    const pending = deferred<{ url: string }>();
+    resolver.resolveTrackUrl.mockReturnValue(pending.promise);
+    const { audio, cleanup } = setup();
+    const now = vi.spyOn(Date, "now");
+    for (let second = 0; second < 15; second += 1) {
+      now.mockReturnValue(1_000_000 + second * 1_000);
+      audio.dispatchEvent(new Event("timeupdate"));
+      audio.dispatchEvent(new Event("playing"));
+    }
+    now.mockRestore();
+    expect(resolver.resolveTrackUrl).toHaveBeenCalledTimes(1);
+    const signal = resolver.resolveTrackUrl.mock.calls[0]?.[2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    pending.resolve({ url: "https://audio.test/next.mp3" });
+    await vi.waitFor(() => expect(prepared()).toBe(1));
+    cleanup();
+  });
+
+  it("stops after a few failed attempts instead of polling the network", async () => {
+    resolver.resolveTrackUrl.mockRejectedValue(new Error("weak signal"));
+    const { audio, cleanup } = setup();
+    const now = vi.spyOn(Date, "now");
+    for (let i = 0; i < 20; i += 1) {
+      now.mockReturnValue(1_000_000 + i * 60_000);
+      audio.dispatchEvent(new Event("timeupdate"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    now.mockRestore();
+    expect(resolver.resolveTrackUrl).toHaveBeenCalledTimes(3);
+    cleanup();
+  });
+
+  it("without a connection prepares the next song stored on the phone", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    useMusicStore.setState({
+      queue: ["current", "missing", "stored"].map(makeTrack),
+    });
+    offline.stored.add("stored");
+    const { audio, cleanup } = setup();
+    audio.dispatchEvent(new Event("timeupdate"));
+    await vi.waitFor(() => expect(prepared()).toBe(2));
+    expect(resolver.resolveTrackUrl).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  it("prepares again when the owner switches to offline mode mid-song", async () => {
+    resolver.resolveTrackUrl.mockResolvedValue({
+      url: "https://audio.test/next.mp3",
+    });
+    useMusicStore.setState({
+      queue: ["current", "next", "stored"].map(makeTrack),
+    });
+    offline.stored.add("stored");
+    const { audio, cleanup } = setup();
+    audio.dispatchEvent(new Event("timeupdate"));
+    await vi.waitFor(() => expect(prepared()).toBe(1));
+    act(() => setManualLocalOnly(true));
+    await vi.waitFor(() => expect(prepared()).toBe(2));
+    cleanup();
   });
 });

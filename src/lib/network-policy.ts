@@ -36,12 +36,17 @@ export function setManualLocalOnly(enabled: boolean): void {
   listeners.forEach((listener) => listener());
 }
 
+/** Run `listener` whenever the owner switches between online and offline. */
+export function subscribeLocalOnly(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function useManualLocalOnly(): boolean {
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribeLocalOnly,
     getManualLocalOnly,
     () => true
   );

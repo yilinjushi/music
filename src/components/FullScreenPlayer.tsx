@@ -20,6 +20,7 @@ import {
   Pause,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
+import { switchTrack } from "@/lib/track-switch";
 import { useMounted } from "@/hooks/use-mounted";
 import { usePlayerActions } from "@/hooks/usePlayerActions";
 import { PlayerQueueDrawer } from "./PlayerQueueDrawer";
@@ -274,13 +275,11 @@ export function FullScreenPlayer({
   };
 
   const handlePrev = () => {
-    if (queue.length === 0) return;
-    setCurrentIndexAndPlay((currentIndex - 1 + queue.length) % queue.length);
+    switchTrack(null, "previous");
   };
 
   const handleNext = () => {
-    if (queue.length === 0) return;
-    setCurrentIndexAndPlay((currentIndex + 1) % queue.length);
+    switchTrack(null, "next");
   };
 
   return createPortal(

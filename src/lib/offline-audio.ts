@@ -13,7 +13,33 @@ const MAX_LIVE_BLOB_URLS = 4;
 /** Pause between consecutive background downloads to avoid heating the phone. */
 const SYNC_PACE_DELAY_MS = 1500;
 
+/** Least recently used first. */
 const liveBlobUrls = new Map<string, string>();
+const pendingBlobUrls = new Map<string, Promise<string | null>>();
+let playingUrl: string | null = null;
+
+/** Mark a song as just used so it is evicted last. */
+function touchBlobUrl(songId: string): string | null {
+  const url = liveBlobUrls.get(songId);
+  if (!url) return null;
+  liveBlobUrls.delete(songId);
+  liveBlobUrls.set(songId, url);
+  return url;
+}
+
+/** The URL the player is using now; its blob must never be revoked. */
+export function pinPlayingAudioUrl(url: string): void {
+  playingUrl = url;
+}
+
+function evictBlobUrls(newestId: string): void {
+  for (const [id, url] of liveBlobUrls) {
+    if (liveBlobUrls.size <= MAX_LIVE_BLOB_URLS) return;
+    if (id === newestId || url === playingUrl) continue;
+    liveBlobUrls.delete(id);
+    URL.revokeObjectURL(url);
+  }
+}
 
 function isOfflineCapable(): boolean {
   return typeof caches !== "undefined" && !!crypto?.subtle;
@@ -42,7 +68,7 @@ export function peekOfflineAudioUrl(
 ): string | null {
   const songId = neteaseId(track);
   if (!songId) return null;
-  return liveBlobUrls.get(songId) ?? null;
+  return touchBlobUrl(songId);
 }
 
 /** A blob: URL for the song if it is stored on this phone, else null. */
@@ -51,8 +77,19 @@ export async function getOfflineAudioUrl(
 ): Promise<string | null> {
   const songId = neteaseId(track);
   if (!songId || !isOfflineCapable()) return null;
-  const existing = liveBlobUrls.get(songId);
+  const existing = touchBlobUrl(songId);
   if (existing) return existing;
+  // The loader and the preloader may ask for the same song at once.
+  const pending = pendingBlobUrls.get(songId);
+  if (pending) return pending;
+  const loading = loadBlobUrl(songId).finally(() => {
+    pendingBlobUrls.delete(songId);
+  });
+  pendingBlobUrls.set(songId, loading);
+  return loading;
+}
+
+async function loadBlobUrl(songId: string): Promise<string | null> {
   try {
     const cache = await caches.open(OFFLINE_CACHE);
     const response = await cache.match(await audioPath(songId));
@@ -64,11 +101,7 @@ export async function getOfflineAudioUrl(
     );
     liveBlobUrls.set(songId, url);
     // Keep only the current and preloaded songs' blobs alive.
-    while (liveBlobUrls.size > MAX_LIVE_BLOB_URLS) {
-      const [oldId, oldUrl] = liveBlobUrls.entries().next().value!;
-      liveBlobUrls.delete(oldId);
-      URL.revokeObjectURL(oldUrl);
-    }
+    evictBlobUrls(songId);
     return url;
   } catch {
     return null;

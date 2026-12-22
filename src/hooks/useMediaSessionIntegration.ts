@@ -3,7 +3,7 @@ import { useMusicStore } from "@/store/music-store";
 import { forceHttps } from "@shared/utils/url";
 import { getBrowserMediaSession } from "@/lib/media-session";
 import { logger } from "@/lib/logger";
-import { prestartCachedTrackSync } from "@/lib/audio-prestart";
+import { switchTrack } from "@/lib/track-switch";
 
 export function sanitizeMediaSessionArtworkUrl(
   rawUrl: string | null | undefined
@@ -147,49 +147,8 @@ export function useMediaSessionIntegration(
           audioRef.current?.pause();
         },
       ],
-      [
-        "previoustrack",
-        () => {
-          const {
-            queue,
-            currentIndex,
-            quality,
-            playbackSpeed,
-            setCurrentIndexAndPlay,
-          } = useMusicStore.getState();
-          if (queue.length === 0) return;
-          const prevIndex =
-            currentIndex <= 0 ? queue.length - 1 : currentIndex - 1;
-          prestartCachedTrackSync(
-            audioRef.current,
-            queue[prevIndex],
-            quality,
-            playbackSpeed
-          );
-          setCurrentIndexAndPlay(prevIndex);
-        },
-      ],
-      [
-        "nexttrack",
-        () => {
-          const {
-            queue,
-            currentIndex,
-            quality,
-            playbackSpeed,
-            setCurrentIndexAndPlay,
-          } = useMusicStore.getState();
-          if (queue.length === 0) return;
-          const nextIndex = (currentIndex + 1) % queue.length;
-          prestartCachedTrackSync(
-            audioRef.current,
-            queue[nextIndex],
-            quality,
-            playbackSpeed
-          );
-          setCurrentIndexAndPlay(nextIndex);
-        },
-      ],
+      ["previoustrack", () => switchTrack(audioRef.current, "previous")],
+      ["nexttrack", () => switchTrack(audioRef.current, "next")],
       [
         "seekto",
         ({ seekTime }) => {

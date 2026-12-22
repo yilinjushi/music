@@ -7,15 +7,13 @@ import type { MusicSource } from "@/types/music";
 import toast from "react-hot-toast";
 import { logger } from "@/lib/logger";
 import { canUseNetwork, isLocalOnly } from "@/lib/network-policy";
+import { pinPlayingAudioUrl } from "@/lib/offline-audio";
 import {
   isSameTrackIdentity,
   normalizeTrackUrlId,
 } from "@/lib/utils/track-identity";
 import { isSameOriginOpaqueAudioUrl } from "@/lib/utils/audio-url";
-import {
-  invalidateTrackUrlCache,
-  resolveTrackUrl,
-} from "@/lib/audio-resolver";
+import { invalidateTrackUrlCache, resolveTrackUrl } from "@/lib/audio-resolver";
 import {
   consumePrestartedTrack,
   getCachedPlayableUrlSync,
@@ -352,6 +350,7 @@ export function useAudioTrackLoader(
         delete audio.dataset.terminalLoadFailure;
         assertActive();
         getState().setCurrentAudioUrl(audioUrl);
+        pinPlayingAudioUrl(audioUrl);
 
         // Install readiness listeners before load(): a synthetic media layer
         // or a very fast memory hit may emit loadedmetadata synchronously.
